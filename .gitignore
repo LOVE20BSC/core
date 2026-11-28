@@ -1,5 +1,6 @@
 /out/
 /cache/
+/bin/
 /broadcast/
 /_site/
 __pycache__/
