@@ -1578,15 +1578,7 @@ contract StakeProtocolFeeTest is Test {
 
     // ===================== 12. through Stake's real path (regression guard)
 
-    /// @notice Drives `totalStake`, which converts the staked LP to token amounts through
-    ///         `_effectiveSupply`. With `FEE_SETTLEMENT_RATIO == 0` no settlement burn interferes, so the
-    ///         amount Stake reports must equal what `pair.burn` actually pays for that LP — i.e. the
-    ///         protocol's pending mint is accounted for. Going through the contract (rather than
-    ///         re-implementing the formula in the test) is what makes this a real regression guard.
-    ///
-    ///         The reduced protocol shares below include values above 1 (8/17, 3/7), which is the case a
-    ///         prediction that forgets to scale by the numerator gets wrong.
-    function testTotalStakeViewAccountsForTheProtocolFee() public {
+    function testStakeViewsAccountForTheProtocolFee() public {
         uint8[4] memory protocolShares = [uint8(1), 8, 3, 2];
         uint8[4] memory lpShares = [uint8(5), 17, 7, 3];
 
@@ -1595,23 +1587,34 @@ contract StakeProtocolFeeTest is Test {
             uint256 b = lpShares[i];
             _deployCore(true, 100_000e18, a, b);
             _stake(alice, aliceId, 20_000e18, 20_000e18);
+            _stake(bob, bobId, 7_001e18, 7_001e18);
             _priceNeutralGrowth(1000);
 
-            (,, uint256 withdrawableLp,,, uint256 reportedTokenAmount,,) = stake.totalStake(address(child));
-            assertGt(reportedTokenAmount, 0, "the view reports a token amount");
-
-            uint256 supply = pair.totalSupply();
-            (uint112 r0, uint112 r1,) = pair.getReserves();
-            uint256 rootK = Math.sqrt(uint256(r0) * uint256(r1));
-            uint256 rootKLast = Math.sqrt(pair.kLast());
-            assertGt(rootK, rootKLast, "growth accrued");
-            uint256 pending = (supply * (rootK - rootKLast) * a) / (b * rootK + a * rootKLast);
-
-            uint256 expected = (withdrawableLp * uint256(r0)) / (supply + pending);
-            console.log("a / b:", a, b);
-            console.log("reported / expected:", reportedTokenAmount, expected);
-            assertApproxEqAbs(reportedTokenAmount, expected, 2, "view prices against the post-fee supply");
+            uint256 pending = _previewFeeLiquidityFraction(a, b);
+            assertGt(pending, 0, "protocol LP is pending");
+            _assertLiquidityViews(pair.totalSupply() + pending);
         }
+    }
+
+    function _assertLiquidityViews(uint256 effectiveSupply) internal view {
+        (uint112 reserve0, uint112 reserve1,) = pair.getReserves();
+        (uint256 reserveToken, uint256 reserveParent) =
+            address(child) == pair.token0() ? (reserve0, reserve1) : (reserve1, reserve0);
+
+        (
+            uint256 totalShares,, uint256 withdrawableLp,,, uint256 totalTokenAmount, uint256 totalParentTokenAmount,
+        ) = stake.totalStake(address(child));
+        assertGt(withdrawableLp, 0, "the community has withdrawable LP");
+        assertEq(totalTokenAmount, withdrawableLp * reserveToken / effectiveSupply, "community token value");
+        assertEq(totalParentTokenAmount, withdrawableLp * reserveParent / effectiveSupply, "community parent value");
+
+        (uint256 shares,,,, uint256 memberTokenAmount, uint256 memberParentTokenAmount,) =
+            stake.memberStake(address(child), aliceId);
+        assertGt(shares, 0, "the member owns a position");
+        assertLt(shares, totalShares, "the member owns part of the position");
+        uint256 memberLp = shares * withdrawableLp / totalShares;
+        assertEq(memberTokenAmount, memberLp * reserveToken / effectiveSupply, "member token value");
+        assertEq(memberParentTokenAmount, memberLp * reserveParent / effectiveSupply, "member parent value");
     }
 
     // ===================== 13. DexConfig validation

@@ -20,7 +20,7 @@ struct AddedLiquidity {
     uint256 tokenAmount;
     uint256 parentTokenAmount;
     uint256 lpMinted;
-    uint256 withdrawableLpBefore;
+    uint256 liquiditySharesAdded;
 }
 
 struct MergedStake {
@@ -39,9 +39,8 @@ struct PairSnapshot {
     uint256 reserveToken;
     uint256 reserveParent;
     uint256 pairTotalSupply;
-    /// @dev Load-bearing: the pair inflates `totalSupply` by this amount before dividing, so any
-    ///      denominator that must match its payout has to include it.
-    uint256 pendingProtocolFeeLp;
+    // Load-bearing: Pair mint and burn include the pending protocol-fee LP in their supply.
+    uint256 effectiveSupply;
 }
 
 struct StakeWrite {
@@ -530,16 +529,8 @@ contract Stake is IStake {
         if (pair != address(0) && totals.totalLiquidityShares != 0) {
             PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
             (, uint256 withdrawableLp, ) = _previewReclassification(totals, snapshot);
-            uint256 lpAmount = (liquidityShares * withdrawableLp) / totals.totalLiquidityShares;
-            uint256 effectiveSupply = _effectiveSupply(snapshot);
-            if (effectiveSupply != 0) {
-                // The share is converted in two steps on purpose: `lpAmount` is the value the spec defines
-                // and folding both divisions into one expression would round a different quantity.
-                // forge-lint: disable-next-line(divide-before-multiply)
-                tokenAmountForLiquidity = (lpAmount * snapshot.reserveToken) / effectiveSupply;
-                // forge-lint: disable-next-line(divide-before-multiply)
-                parentTokenAmountForLiquidity = (lpAmount * snapshot.reserveParent) / effectiveSupply;
-            }
+            uint256 lpAmount = _withdrawableLpForShares(liquidityShares, withdrawableLp, totals.totalLiquidityShares);
+            (tokenAmountForLiquidity, parentTokenAmountForLiquidity) = _tokenAmountsForLp(snapshot, lpAmount);
         }
     }
 
@@ -570,11 +561,7 @@ contract Stake is IStake {
 
         PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
         (feeLp, withdrawableLp, ) = _previewReclassification(totals, snapshot);
-        uint256 effectiveSupply = _effectiveSupply(snapshot);
-        if (effectiveSupply != 0) {
-            tokenAmountForLiquidity = (withdrawableLp * snapshot.reserveToken) / effectiveSupply;
-            parentTokenAmountForLiquidity = (withdrawableLp * snapshot.reserveParent) / effectiveSupply;
-        }
+        (tokenAmountForLiquidity, parentTokenAmountForLiquidity) = _tokenAmountsForLp(snapshot, withdrawableLp);
     }
 
     function liquidityTokenAmount(address tokenAddress) external view returns (uint256) {
@@ -799,10 +786,7 @@ contract Stake is IStake {
         MemberStake storage member = _memberStake[tokenAddress][write.memberId];
         TotalStake storage totals = _totalStake[tokenAddress];
 
-        liquiditySharesAdded = totals.totalLiquidityShares == 0 || added.withdrawableLpBefore == 0
-            ? added.lpMinted
-            : (totals.totalLiquidityShares * added.lpMinted) / added.withdrawableLpBefore;
-
+        liquiditySharesAdded = added.liquiditySharesAdded;
         govPowerAdded = (member.liquidityShares + liquiditySharesAdded) * write.promisedWaitingPhases
             - _govPowerOf(member);
 
@@ -819,15 +803,14 @@ contract Stake is IStake {
 
         _updateSqrtKBaseline(totals, pair, tokenAddress);
 
-        _emitLiquidityStaked(_liquidityStakedPayload(tokenAddress, write, added, govPowerAdded, liquiditySharesAdded));
+        _emitLiquidityStaked(_liquidityStakedPayload(tokenAddress, write, added, govPowerAdded));
     }
 
     function _liquidityStakedPayload(
         address tokenAddress,
         StakeWrite memory write,
         AddedLiquidity memory added,
-        uint256 govPowerAdded,
-        uint256 liquiditySharesAdded
+        uint256 govPowerAdded
     ) private view returns (LiquidityStakedPayload memory payload) {
         MemberStake storage member = _memberStake[tokenAddress][write.memberId];
         TotalStake storage totals = _totalStake[tokenAddress];
@@ -842,7 +825,7 @@ contract Stake is IStake {
         payload.promisedWaitingPhases = write.promisedWaitingPhases;
         payload.prevPromisedWaitingPhases = write.prevPromisedWaitingPhases;
         payload.govPowerAdded = govPowerAdded;
-        payload.liquiditySharesAdded = liquiditySharesAdded;
+        payload.liquiditySharesAdded = added.liquiditySharesAdded;
         payload.liquidityShares = member.liquidityShares;
         payload.totalLiquidityShares = totals.totalLiquidityShares;
         payload.totalGovPower = _roundHistory.totalGovPower(tokenAddress, write.round);
@@ -922,11 +905,7 @@ contract Stake is IStake {
         uint256 tokenAmount,
         uint256 parentTokenAmount
     ) private returns (AddedLiquidity memory added) {
-        TotalStake storage totals = _totalStake[tokenAddress];
-
-        PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
-        _applyReclassification(tokenAddress, round, totals, snapshot);
-        added.withdrawableLpBefore = totals.lastWithdrawableLp;
+        (PairSnapshot memory snapshot, , uint256 withdrawableLpBefore) = _reclassifyLiquidity(tokenAddress, pair, round);
 
         (added.tokenAmount, added.parentTokenAmount) =
             _optimalAmounts(tokenAmount, parentTokenAmount, snapshot.reserveToken, snapshot.reserveParent);
@@ -949,6 +928,11 @@ contract Stake is IStake {
 
         added.lpMinted = IUniswapV2Pair(pair).mint(address(this));
         if (added.lpMinted == 0) revert ZeroLiquidityMinted();
+
+        uint256 totalLiquidityShares = _totalStake[tokenAddress].totalLiquidityShares;
+        added.liquiditySharesAdded = totalLiquidityShares == 0 || withdrawableLpBefore == 0
+            ? added.lpMinted
+            : (totalLiquidityShares * added.lpMinted) / withdrawableLpBefore;
     }
 
     function _pairSnapshot(address pair, address tokenAddress) private view returns (PairSnapshot memory snapshot) {
@@ -963,7 +947,7 @@ contract Stake is IStake {
             snapshot.reserveToken = uint256(reserve1);
             snapshot.reserveParent = uint256(reserve0);
         }
-        snapshot.pendingProtocolFeeLp = _pendingProtocolFeeLp(pairContract, snapshot);
+        snapshot.effectiveSupply = snapshot.pairTotalSupply + _pendingProtocolFeeLp(pairContract, snapshot);
     }
 
     function _pendingProtocolFeeLp(IUniswapV2Pair pairContract, PairSnapshot memory snapshot)
@@ -1000,8 +984,12 @@ contract Stake is IStake {
         value = abi.decode(data, (uint256));
     }
 
-    function _effectiveSupply(PairSnapshot memory snapshot) private pure returns (uint256) {
-        return snapshot.pairTotalSupply + snapshot.pendingProtocolFeeLp;
+    function _sqrtKForLp(
+        uint256 totalLp,
+        PairSnapshot memory snapshot
+    ) private pure returns (uint256 sqrtKOfLp) {
+        if (snapshot.effectiveSupply == 0) return 0;
+        return (Math.sqrt(snapshot.reserveToken * snapshot.reserveParent) * totalLp) / snapshot.effectiveSupply;
     }
 
     function _previewReclassification(TotalStake storage totals, PairSnapshot memory snapshot)
@@ -1012,35 +1000,35 @@ contract Stake is IStake {
         uint256 lastFeeLp = totals.lastFeeLp;
         uint256 lastWithdrawableLp = totals.lastWithdrawableLp;
         uint256 lastSqrtKOfLp = totals.lastSqrtKOfLp;
-        uint256 effectiveSupply = _effectiveSupply(snapshot);
+        uint256 totalLp = lastFeeLp + lastWithdrawableLp;
 
-        if (lastFeeLp + lastWithdrawableLp == 0 || lastSqrtKOfLp == 0 || effectiveSupply == 0) {
+        if (totalLp == 0 || lastSqrtKOfLp == 0) {
             return (lastFeeLp, lastWithdrawableLp, lastSqrtKOfLp);
         }
 
-        uint256 currentSqrtKOfLp =
-            (Math.sqrt(snapshot.reserveToken * snapshot.reserveParent) * (lastFeeLp + lastWithdrawableLp))
-                / effectiveSupply;
-        if (currentSqrtKOfLp == 0 || currentSqrtKOfLp <= lastSqrtKOfLp) {
+        uint256 currentSqrtKOfLp = _sqrtKForLp(totalLp, snapshot);
+        if (currentSqrtKOfLp <= lastSqrtKOfLp) {
             return (lastFeeLp, lastWithdrawableLp, lastSqrtKOfLp);
         }
 
         withdrawableLp = (lastWithdrawableLp * lastSqrtKOfLp) / currentSqrtKOfLp;
-        feeLp = lastFeeLp + lastWithdrawableLp - withdrawableLp;
+        feeLp = totalLp - withdrawableLp;
         sqrtKOfLp = currentSqrtKOfLp;
     }
 
-    function _applyReclassification(
+    function _reclassifyLiquidity(
         address tokenAddress,
-        uint256 round,
-        TotalStake storage totals,
-        PairSnapshot memory snapshot
-    ) private {
+        address liquidityPairAddress,
+        uint256 round
+    ) private returns (PairSnapshot memory snapshot, uint256 feeLp, uint256 withdrawableLp) {
+        snapshot = _pairSnapshot(liquidityPairAddress, tokenAddress);
+        TotalStake storage totals = _totalStake[tokenAddress];
         uint256 previousFeeLp = totals.lastFeeLp;
         uint256 previousWithdrawableLp = totals.lastWithdrawableLp;
         uint256 previousSqrtKOfLp = totals.lastSqrtKOfLp;
 
-        (uint256 feeLp, uint256 withdrawableLp, uint256 sqrtKOfLp) = _previewReclassification(totals, snapshot);
+        uint256 sqrtKOfLp;
+        (feeLp, withdrawableLp, sqrtKOfLp) = _previewReclassification(totals, snapshot);
 
         totals.lastFeeLp = feeLp;
         totals.lastWithdrawableLp = withdrawableLp;
@@ -1079,18 +1067,28 @@ contract Stake is IStake {
         return (optimalTokenAmount, parentTokenAmount);
     }
 
-    // The accounted LP total is always `lastFeeLp + lastWithdrawableLp`: LP transferred to this
-    // contract from outside is claimable by nobody, so it must not shift the fee baseline.
+    // Load-bearing: the fee baseline uses only accounted LP. Direct LP transfers do not change it.
     function _updateSqrtKBaseline(TotalStake storage totals, address pair, address tokenAddress) private {
         PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
-        uint256 effectiveSupply = _effectiveSupply(snapshot);
-        if (effectiveSupply == 0) {
-            totals.lastSqrtKOfLp = 0;
-            return;
-        }
         uint256 totalLp = totals.lastFeeLp + totals.lastWithdrawableLp;
-        totals.lastSqrtKOfLp =
-            (Math.sqrt(snapshot.reserveToken * snapshot.reserveParent) * totalLp) / effectiveSupply;
+        totals.lastSqrtKOfLp = _sqrtKForLp(totalLp, snapshot);
+    }
+
+    function _withdrawableLpForShares(
+        uint256 liquidityShares,
+        uint256 withdrawableLp,
+        uint256 totalLiquidityShares
+    ) private pure returns (uint256 lpAmount) {
+        return (liquidityShares * withdrawableLp) / totalLiquidityShares;
+    }
+
+    function _tokenAmountsForLp(
+        PairSnapshot memory snapshot,
+        uint256 lpAmount
+    ) private pure returns (uint256 tokenAmount, uint256 parentTokenAmount) {
+        if (snapshot.effectiveSupply == 0) return (0, 0);
+        tokenAmount = (lpAmount * snapshot.reserveToken) / snapshot.effectiveSupply;
+        parentTokenAmount = (lpAmount * snapshot.reserveParent) / snapshot.effectiveSupply;
     }
 
     function _withdrawLiquidity(address tokenAddress, address pair, uint256 round, uint256 liquidityShares)
@@ -1105,7 +1103,7 @@ contract Stake is IStake {
         TotalStake storage totals = _totalStake[tokenAddress];
         _settleFees(tokenAddress, pair, round);
 
-        uint256 lpAmount = (liquidityShares * totals.lastWithdrawableLp) / totals.totalLiquidityShares;
+        uint256 lpAmount = _withdrawableLpForShares(liquidityShares, totals.lastWithdrawableLp, totals.totalLiquidityShares);
         totals.lastWithdrawableLp -= lpAmount;
         if (totals.totalLiquidityShares != 0) {
             uint256 liquidityPrincipal = _totalLiquidityTokenAmount[tokenAddress];
@@ -1151,13 +1149,9 @@ contract Stake is IStake {
     }
 
     function _settleFees(address tokenAddress, address pair, uint256 round) private {
-        TotalStake storage totals = _totalStake[tokenAddress];
+        (PairSnapshot memory snapshot, uint256 feeLp, ) = _reclassifyLiquidity(tokenAddress, pair, round);
 
-        PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
-        _applyReclassification(tokenAddress, round, totals, snapshot);
-        uint256 feeLp = totals.lastFeeLp;
-
-        uint256 settlementUnit = Math.mulDiv(_effectiveSupply(snapshot), FEE_SETTLEMENT_RATIO, PRECISION);
+        uint256 settlementUnit = Math.mulDiv(snapshot.effectiveSupply, FEE_SETTLEMENT_RATIO, PRECISION);
         if (feeLp < settlementUnit) {
             return;
         }
@@ -1172,9 +1166,8 @@ contract Stake is IStake {
     }
 
     function _canBurn(uint256 lpAmount, PairSnapshot memory snapshot) private pure returns (bool) {
-        uint256 effectiveSupply = _effectiveSupply(snapshot);
-        return lpAmount * snapshot.reserveToken >= effectiveSupply
-            && lpAmount * snapshot.reserveParent >= effectiveSupply;
+        return lpAmount * snapshot.reserveToken >= snapshot.effectiveSupply
+            && lpAmount * snapshot.reserveParent >= snapshot.effectiveSupply;
     }
 
     function _realizeFees(address tokenAddress, address pair, uint256 processedFeeLp, uint256 round) private {
