@@ -969,6 +969,31 @@ contract StakeTest {
         require(childToken.balanceOf(owner1) > tokenBefore + memberBoostCap, "redeemed child tokens");
     }
 
+    function testWithdrawUsesPoolStateAfterFeeSettlement() external {
+        address tokenAddress = address(childToken);
+        stakeAsOwner(owner1, memberId1, 50_000e18, 50_000e18, 1);
+        (, uint256 shares) = stakeAsOwner(owner1, memberId3, 6, 6, 1);
+
+        // The mock swap sets the child reserve to one unit per LP and grows the fee balance.
+        uint256 pairSupply = pair.totalSupply();
+        parentToken.transfer(address(pair), 350_000e18);
+        pair.swap(childToken.balanceOf(address(pair)) - pairSupply, 0, address(this), "");
+        (uint256 totalShares,, uint256 withdrawableLp,,,,,) = stake.totalStake(tokenAddress);
+        require(shares * withdrawableLp / totalShares == 1, "expected one LP for withdrawal");
+
+        vm().prank(owner1);
+        stake.unstake(tokenAddress, memberId3);
+        phase.setPhase(3);
+
+        uint256 lpBalanceBefore = pair.balanceOf(owner1);
+        vm().prank(owner1);
+        stake.withdraw(tokenAddress, memberId3, type(uint256).max);
+
+        require(stake.totalBurnedToken(tokenAddress) > 0, "fees must settle during withdrawal");
+        require(childToken.balanceOf(address(pair)) < pair.totalSupply(), "one LP is too small to burn after settlement");
+        require(pair.balanceOf(owner1) == lpBalanceBefore + 1, "withdrawal must hand over the LP");
+    }
+
     function testCanWithdrawMatchesWithdrawBehavior() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 

@@ -801,7 +801,7 @@ contract Stake is IStake {
         _totalLiquidityTokenAmount[tokenAddress] += added.tokenAmount;
         _roundHistory.addGovPower(tokenAddress, write.round, write.memberId, govPowerAdded);
 
-        _updateSqrtKBaseline(totals, pair, tokenAddress);
+        _updateSqrtKBaseline(totals, _pairSnapshot(pair, tokenAddress));
 
         _emitLiquidityStaked(_liquidityStakedPayload(tokenAddress, write, added, govPowerAdded));
     }
@@ -1068,8 +1068,10 @@ contract Stake is IStake {
     }
 
     // Load-bearing: the fee baseline uses only accounted LP. Direct LP transfers do not change it.
-    function _updateSqrtKBaseline(TotalStake storage totals, address pair, address tokenAddress) private {
-        PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
+    function _updateSqrtKBaseline(
+        TotalStake storage totals,
+        PairSnapshot memory snapshot
+    ) private {
         uint256 totalLp = totals.lastFeeLp + totals.lastWithdrawableLp;
         totals.lastSqrtKOfLp = _sqrtKForLp(totalLp, snapshot);
     }
@@ -1101,7 +1103,7 @@ contract Stake is IStake {
         )
     {
         TotalStake storage totals = _totalStake[tokenAddress];
-        _settleFees(tokenAddress, pair, round);
+        PairSnapshot memory snapshot = _settleFees(tokenAddress, pair, round);
 
         uint256 lpAmount = _withdrawableLpForShares(liquidityShares, totals.lastWithdrawableLp, totals.totalLiquidityShares);
         totals.lastWithdrawableLp -= lpAmount;
@@ -1114,7 +1116,6 @@ contract Stake is IStake {
         totals.totalLiquidityShares -= liquidityShares;
 
         if (lpAmount > 0) {
-            PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
             if (_canBurn(lpAmount, snapshot)) {
                 withdrawableLpBurned = lpAmount;
                 IERC20(pair).safeTransfer(pair, lpAmount);
@@ -1123,9 +1124,10 @@ contract Stake is IStake {
                 withdrawableLpToMember = lpAmount;
                 IERC20(pair).safeTransfer(msg.sender, lpAmount);
             }
+            snapshot = _pairSnapshot(pair, tokenAddress);
         }
 
-        _updateSqrtKBaseline(totals, pair, tokenAddress);
+        _updateSqrtKBaseline(totals, snapshot);
     }
 
     function _burnLp(IUniswapV2Pair pairContract, address tokenAddress, address to)
@@ -1148,21 +1150,26 @@ contract Stake is IStake {
         if (received != parentTokenAmount) revert InexactTokenTransfer(parentTokenAddress, parentTokenAmount, received);
     }
 
-    function _settleFees(address tokenAddress, address pair, uint256 round) private {
-        (PairSnapshot memory snapshot, uint256 feeLp, ) = _reclassifyLiquidity(tokenAddress, pair, round);
+    function _settleFees(
+        address tokenAddress,
+        address pair,
+        uint256 round
+    ) private returns (PairSnapshot memory snapshot) {
+        uint256 feeLp;
+        (snapshot, feeLp, ) = _reclassifyLiquidity(tokenAddress, pair, round);
 
         uint256 settlementUnit = Math.mulDiv(snapshot.effectiveSupply, FEE_SETTLEMENT_RATIO, PRECISION);
-        if (feeLp < settlementUnit) {
-            return;
+        if (settlementUnit == 0 || feeLp < settlementUnit) {
+            return snapshot;
         }
         if (_lastSettlePhase[tokenAddress] == round) {
-            return;
+            return snapshot;
         }
         if (!_canBurn(settlementUnit, snapshot)) {
-            return;
+            return snapshot;
         }
 
-        _realizeFees(tokenAddress, pair, settlementUnit, round);
+        return _realizeFees(tokenAddress, pair, settlementUnit, round);
     }
 
     function _canBurn(uint256 lpAmount, PairSnapshot memory snapshot) private pure returns (bool) {
@@ -1170,10 +1177,12 @@ contract Stake is IStake {
             && lpAmount * snapshot.reserveParent >= snapshot.effectiveSupply;
     }
 
-    function _realizeFees(address tokenAddress, address pair, uint256 processedFeeLp, uint256 round) private {
-        if (processedFeeLp == 0) {
-            return;
-        }
+    function _realizeFees(
+        address tokenAddress,
+        address pair,
+        uint256 processedFeeLp,
+        uint256 round
+    ) private returns (PairSnapshot memory snapshot) {
         TotalStake storage totals = _totalStake[tokenAddress];
         IUniswapV2Pair pairContract = IUniswapV2Pair(pair);
         _lastSettlePhase[tokenAddress] = round;
@@ -1194,7 +1203,8 @@ contract Stake is IStake {
         _totalBurnedToken[tokenAddress] += totalTokenBurned;
 
         totals.lastFeeLp -= processedFeeLp;
-        _updateSqrtKBaseline(totals, pair, tokenAddress);
+        snapshot = _pairSnapshot(pair, tokenAddress);
+        _updateSqrtKBaseline(totals, snapshot);
 
         uint256 burnedTokenTotal = _totalBurnedToken[tokenAddress];
         uint256 parentTokenBurnedTotal = _totalParentTokenBurned[tokenAddress];
