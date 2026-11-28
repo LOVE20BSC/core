@@ -4,6 +4,7 @@ pragma solidity =0.8.37;
 import {IPhase} from "./interfaces/IPhase.sol";
 import {OrderedHistoryIndex} from "@libs/OrderedHistoryIndex.sol";
 import {Pagination} from "@libs/Pagination.sol";
+import {Arrays} from "@openzeppelin/contracts/utils/Arrays.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 contract Phase is IPhase {
@@ -25,9 +26,6 @@ contract Phase is IPhase {
     uint256 private _lastSyncPhase;
     uint256[] private _observationBlocks;
     uint256[] private _observationTimestamps;
-    OrderedHistoryIndex.Index private _observationBlockIndex;
-    // blockNumber => observation index plus one (0 = not recorded)
-    mapping(uint256 => uint256) private _observationIdByBlock;
     OrderedHistoryIndex.Index private _segmentPhaseIndex;
     OrderedHistoryIndex.Index private _segmentStartBlockIndex;
     // segment start phase => phase-length segment
@@ -108,13 +106,11 @@ contract Phase is IPhase {
         }
         if (selected == type(uint256).max && block.number > phaseBlocks) {
             uint256 cutoffBlock = block.number - phaseBlocks - 1;
-            (bool found, uint256 nearestBlock) = _observationBlockIndex.nearest(cutoffBlock);
-            if (found) selected = _observationIdByBlock[nearestBlock] - 1;
+            uint256 upperBound = Arrays.upperBound(_observationBlocks, cutoffBlock);
+            if (upperBound != 0) selected = upperBound - 1;
         }
         _observationBlocks.push(block.number);
         _observationTimestamps.push(block.timestamp);
-        _observationBlockIndex.record(block.number);
-        _observationIdByBlock[block.number] = _observationBlocks.length;
         if (selected != type(uint256).max) {
             uint256 elapsedBlocks = block.number - _observationBlocks[selected];
             uint256 elapsedSeconds = block.timestamp - _observationTimestamps[selected];

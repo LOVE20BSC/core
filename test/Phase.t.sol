@@ -98,20 +98,24 @@ contract PhaseTest {
         require(phase.currentPhaseBlocks() == PHASE_BLOCKS);
     }
 
-    function testObservationFallbackUsesOrderedIndex() external {
+    function testObservationFallbackSelectsNewestEligibleBlock() external {
         uint256 origin = block.number + 1;
         Phase phase = new Phase(origin, 10, TARGET_SECONDS, THRESHOLD, 1);
+        uint256 timestamp = block.timestamp + 1000;
         vm.roll(origin);
-        vm.warp(block.timestamp + 1000);
+        vm.warp(timestamp);
         phase.sync();
         vm.roll(origin + 10);
-        vm.warp(block.timestamp + 1000);
+        vm.warp(timestamp + TARGET_SECONDS);
         phase.sync();
         vm.roll(origin + 20);
-        vm.warp(block.timestamp + 1000);
+        vm.warp(timestamp + 2 * TARGET_SECONDS);
+        phase.sync();
+        vm.roll(origin + 30);
+        vm.warp(timestamp + 5 * TARGET_SECONDS / 2);
         (bool adjusted, uint256 newBlocks) = phase.sync();
-        require(adjusted && newBlocks > 10);
-        require(_observationsCount(phase) == 3);
+        require(adjusted && newBlocks == 13);
+        require(_observationsCount(phase) == 4);
     }
 
     function testStrictObservationBoundaryDoesNotAdjust() external {
