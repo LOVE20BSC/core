@@ -303,9 +303,9 @@ contract Mint is IMint {
     function proposalRewardSettlement(
         address tokenAddress,
         uint256 round,
-        // forge-lint: disable-next-item(unused-return)
         uint256 proposalId
     ) external view returns (uint256 amount, ProposalRewardStatus status) {
+        // forge-lint: disable-next-item(unused-return)
         ISubmit(SUBMIT_ADDRESS).proposalTarget(tokenAddress, proposalId);
 
         status = _proposalRewardStatus[tokenAddress][round][proposalId];

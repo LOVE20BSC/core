@@ -261,7 +261,7 @@ contract Vote is IVote {
 
         {
             uint256 currentVoterBoost = _voterBoostByMemberId[tokenAddress][round][memberId];
-            // forge-lint: disable-next-item(calls-loop, unused-return)
+            // forge-lint: disable-next-item(calls-loop)
             uint256 actualVoterBoost = IStake(STAKE_ADDRESS).validBoostShares(tokenAddress, round, memberId);
 
             if (currentVoterBoost == 0) {
