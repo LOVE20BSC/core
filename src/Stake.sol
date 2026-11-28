@@ -126,7 +126,7 @@ contract Stake is IStake {
     // tokenAddress => tracked community-token liquidity principal
     mapping(address => uint256) internal _totalLiquidityTokenAmount;
     // tokenAddress => memberId => last round a liquidity or boost addition exceeded existing shares
-    mapping(address => mapping(uint256 => uint256)) public lastMajorStakeRound;
+    mapping(address tokenAddress => mapping(uint256 memberId => uint256)) public lastMajorStakeRound;
 
     // forge-lint: disable-next-item(missing-zero-check)
     constructor(
