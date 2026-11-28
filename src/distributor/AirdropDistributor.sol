@@ -21,6 +21,23 @@ contract AirdropDistributor is IAirdropDistributor {
 
     uint256 private constant AIRDROP_CONFIG_BYTES = 64;
 
+    enum ClaimRejection {
+        None,
+        TokenNotConfigured,
+        ClaimRoundNotReached,
+        AirdropAlreadyClaimed,
+        ShareExceedsRemaining,
+        InvalidProof
+    }
+
+    struct ClaimQuote {
+        ClaimRejection rejection;
+        uint256 amount;
+        uint256 remainingShare;
+        uint256 currentRound;
+        uint256 claimableFromRound;
+    }
+
     address public immutable LAUNCH_ADDRESS;
     address public immutable PHASE_ADDRESS;
 
@@ -95,26 +112,11 @@ contract AirdropDistributor is IAirdropDistributor {
         bytes32[] calldata proof
     ) external returns (uint256 amount) {
         address claimer = msg.sender;
-        bytes32 merkleRoot = _merkleRootByTokenAddress[tokenAddress];
-        if (merkleRoot == bytes32(0)) revert TokenNotConfigured(tokenAddress);
-
-        uint256 currentRound = IPhase(PHASE_ADDRESS).currentPhase();
-        uint256 claimableFromRound = _claimableFromRoundByTokenAddress[tokenAddress];
-        if (currentRound < claimableFromRound) {
-            revert ClaimRoundNotReached(tokenAddress, currentRound, claimableFromRound);
+        ClaimQuote memory quote = _claimQuote(tokenAddress, claimer, share, proof);
+        if (quote.rejection != ClaimRejection.None) {
+            _revertClaimRejection(tokenAddress, claimer, share, quote);
         }
-
-        if (_isClaimedByTokenAddressByClaimer[tokenAddress][claimer]) {
-            revert AirdropAlreadyClaimed(tokenAddress, claimer);
-        }
-
-        uint256 remaining = _remainingShare(tokenAddress);
-        if (share == 0) revert InvalidProof();
-        if (share > remaining) revert ShareExceedsRemaining(share, remaining);
-
-        if (!MerkleProof.verifyCalldata(proof, merkleRoot, leafHash(claimer, share))) revert InvalidProof();
-
-        amount = Math.mulDiv(IERC20(tokenAddress).balanceOf(address(this)), share, remaining);
+        amount = quote.amount;
 
         // forge-lint: disable-next-line(missing-events-access-control)
         _isClaimedByTokenAddressByClaimer[tokenAddress][claimer] = true;
@@ -129,7 +131,7 @@ contract AirdropDistributor is IAirdropDistributor {
             claimer: claimer,
             share: share,
             amount: amount,
-            remainingShare: remaining - share
+            remainingShare: quote.remainingShare - share
         });
     }
 
@@ -201,20 +203,8 @@ contract AirdropDistributor is IAirdropDistributor {
         uint256 share,
         bytes32[] calldata proof
     ) external view returns (uint256 amount) {
-        bytes32 merkleRoot = _merkleRootByTokenAddress[tokenAddress];
-        if (merkleRoot == bytes32(0)) return 0;
-
-        uint256 claimableFromRound = _claimableFromRoundByTokenAddress[tokenAddress];
-        if (IPhase(PHASE_ADDRESS).currentPhase() < claimableFromRound) return 0;
-
-        if (_isClaimedByTokenAddressByClaimer[tokenAddress][claimer]) return 0;
-
-        uint256 remaining = _remainingShare(tokenAddress);
-        if (share == 0 || share > remaining) return 0;
-
-        if (!MerkleProof.verifyCalldata(proof, merkleRoot, leafHash(claimer, share))) return 0;
-
-        return Math.mulDiv(IERC20(tokenAddress).balanceOf(address(this)), share, remaining);
+        ClaimQuote memory quote = _claimQuote(tokenAddress, claimer, share, proof);
+        return quote.rejection == ClaimRejection.None ? quote.amount : 0;
     }
 
     function leafHash(address claimer, uint256 share) public pure returns (bytes32) {
@@ -235,6 +225,74 @@ contract AirdropDistributor is IAirdropDistributor {
         for (uint256 i = 0; i < count; i++) {
             infos[i] = _buildAirdropInfo(tokenAddressList[i]);
         }
+    }
+
+    function _claimQuote(
+        address tokenAddress,
+        address claimer,
+        uint256 share,
+        bytes32[] calldata proof
+    ) private view returns (ClaimQuote memory quote) {
+        bytes32 merkleRoot = _merkleRootByTokenAddress[tokenAddress];
+        if (merkleRoot == bytes32(0)) {
+            quote.rejection = ClaimRejection.TokenNotConfigured;
+            return quote;
+        }
+
+        uint256 currentRound = IPhase(PHASE_ADDRESS).currentPhase();
+        uint256 claimableFromRound = _claimableFromRoundByTokenAddress[tokenAddress];
+        if (currentRound < claimableFromRound) {
+            quote.rejection = ClaimRejection.ClaimRoundNotReached;
+            quote.currentRound = currentRound;
+            quote.claimableFromRound = claimableFromRound;
+            return quote;
+        }
+
+        if (_isClaimedByTokenAddressByClaimer[tokenAddress][claimer]) {
+            quote.rejection = ClaimRejection.AirdropAlreadyClaimed;
+            return quote;
+        }
+
+        quote.remainingShare = _remainingShare(tokenAddress);
+        if (share == 0) {
+            quote.rejection = ClaimRejection.InvalidProof;
+            return quote;
+        }
+        if (share > quote.remainingShare) {
+            quote.rejection = ClaimRejection.ShareExceedsRemaining;
+            return quote;
+        }
+
+        if (!MerkleProof.verifyCalldata(proof, merkleRoot, leafHash(claimer, share))) {
+            quote.rejection = ClaimRejection.InvalidProof;
+            return quote;
+        }
+
+        quote.amount = Math.mulDiv(IERC20(tokenAddress).balanceOf(address(this)), share, quote.remainingShare);
+    }
+
+    function _revertClaimRejection(
+        address tokenAddress,
+        address claimer,
+        uint256 share,
+        ClaimQuote memory quote
+    ) private pure {
+        if (quote.rejection == ClaimRejection.TokenNotConfigured) {
+            revert TokenNotConfigured(tokenAddress);
+        }
+        if (quote.rejection == ClaimRejection.ClaimRoundNotReached) {
+            revert ClaimRoundNotReached(tokenAddress, quote.currentRound, quote.claimableFromRound);
+        }
+        if (quote.rejection == ClaimRejection.AirdropAlreadyClaimed) {
+            revert AirdropAlreadyClaimed(tokenAddress, claimer);
+        }
+        if (quote.rejection == ClaimRejection.ShareExceedsRemaining) {
+            revert ShareExceedsRemaining(share, quote.remainingShare);
+        }
+        if (quote.rejection == ClaimRejection.InvalidProof) {
+            revert InvalidProof();
+        }
+        assert(false);
     }
 
     function _configure(

@@ -201,7 +201,12 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         require(poolBeforeBob == 100 ether, "pool topped up");
 
         uint256 expectedBob = poolBeforeBob * BOB_SHARE / (TOTAL_SHARE - ALICE_SHARE);
-        _claimAs(BOB, subToken, BOB_SHARE, _merkleProof(leaves, 1));
+        bytes32[] memory bobProof = _merkleProof(leaves, 1);
+        require(
+            distributor.claimableAmount(subToken, BOB, BOB_SHARE, bobProof) == expectedBob,
+            "quote follows live balance and remaining share"
+        );
+        _claimAs(BOB, subToken, BOB_SHARE, bobProof);
         require(token.balanceOf(BOB) == expectedBob, "second claimer follows live balance");
         require(expectedBob > token.balanceOf(ALICE), "late claimer earns more than the first");
 
@@ -278,14 +283,20 @@ contract AirdropDistributorTest is LaunchDeployFixture {
             _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         require(distributor.airdropInfo(subToken).claimableFromRound == 5, "next round");
 
-        _assertRevertSelector(
+        bytes32[] memory proof = _merkleProof(leaves, 0);
+        require(distributor.claimableAmount(subToken, ALICE, ALICE_SHARE, proof) == 0, "quote before opening");
+        _expectRevert(
             ALICE,
-            abi.encodeCall(IAirdropDistributor.claim, (subToken, ALICE_SHARE, _merkleProof(leaves, 0))),
-            IAirdropDistributorErrors.ClaimRoundNotReached.selector
+            abi.encodeCall(IAirdropDistributor.claim, (subToken, ALICE_SHARE, proof)),
+            abi.encodeWithSelector(IAirdropDistributorErrors.ClaimRoundNotReached.selector, subToken, 4, 5)
         );
 
         _rollToPhase(5);
-        _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
+        uint256 quoted = distributor.claimableAmount(subToken, ALICE, ALICE_SHARE, proof);
+        require(quoted == LAUNCH_AMOUNT * ALICE_SHARE / TOTAL_SHARE, "quote at opening");
+        vm.prank(ALICE);
+        uint256 claimed = distributor.claim(subToken, ALICE_SHARE, proof);
+        require(claimed == quoted, "quote matches claim at opening");
         require(distributor.isClaimed(subToken, ALICE), "claimed next round");
     }
 
