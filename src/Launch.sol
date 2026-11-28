@@ -66,11 +66,7 @@ contract Launch is ILaunch {
 
         address firstToken = _createToken(params.rootParentTokenAddress, params.name, params.symbol, params.distributor);
         FIRST_TOKEN_ADDRESS = firstToken;
-        _tokens.push(firstToken);
-        _parentTokenByTokenAddress[firstToken] = params.rootParentTokenAddress;
-        _tokenAddressBySymbol[params.symbol] = firstToken;
-        _childTokens[params.rootParentTokenAddress].push(firstToken);
-        _tokensByDistributor[params.distributor].push(firstToken);
+        _registerToken(firstToken, params.rootParentTokenAddress, params.symbol, params.distributor);
 
         _ensurePair(firstToken, params.rootParentTokenAddress);
 
@@ -126,11 +122,7 @@ contract Launch is ILaunch {
         string memory tokenName = string.concat(subTokenSymbol, "@", parentTokenSymbol);
 
         tokenAddress = _createToken(parentTokenAddress, tokenName, subTokenSymbol, distributor);
-        _tokens.push(tokenAddress);
-        _parentTokenByTokenAddress[tokenAddress] = parentTokenAddress;
-        _tokenAddressBySymbol[subTokenSymbol] = tokenAddress;
-        _childTokens[parentTokenAddress].push(tokenAddress);
-        _tokensByDistributor[distributor].push(tokenAddress);
+        _registerToken(tokenAddress, parentTokenAddress, subTokenSymbol, distributor);
 
         _ensurePair(tokenAddress, parentTokenAddress);
 
@@ -253,6 +245,19 @@ contract Launch is ILaunch {
         tokenAddress = address(
             new LOVE20Token(name, symbol, LAUNCH_AMOUNT, MAX_SUPPLY, distributor, MINT_ADDRESS, parentTokenAddress)
         );
+    }
+
+    function _registerToken(
+        address tokenAddress,
+        address parentTokenAddress,
+        string memory symbol,
+        address distributor
+    ) private {
+        _tokens.push(tokenAddress);
+        _parentTokenByTokenAddress[tokenAddress] = parentTokenAddress;
+        _tokenAddressBySymbol[symbol] = tokenAddress;
+        _childTokens[parentTokenAddress].push(tokenAddress);
+        _tokensByDistributor[distributor].push(tokenAddress);
     }
 
     /// @dev Load-bearing: called only after every launch ledger is written, so a factory that calls
