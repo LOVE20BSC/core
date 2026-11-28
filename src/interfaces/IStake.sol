@@ -6,7 +6,7 @@ struct MemberStake {
     uint256 boostShares;
     uint256 promisedWaitingPhases;
     uint256 unlockRequestPhase;
-    uint256 firstGovVoteRound;
+    uint256 firstGovPowerRound;
 }
 
 struct TotalStake {
@@ -15,7 +15,7 @@ struct TotalStake {
     uint256 lastFeeLp;
     uint256 lastSqrtKOfLp;
     uint256 totalBoostShares;
-    uint256 firstGovVoteRound;
+    uint256 firstGovPowerRound;
 }
 
 struct DexConfig {
@@ -68,7 +68,7 @@ interface IStakeErrors {
         uint256 unlockRound
     );
     error NotMemberOwner(uint256 memberId);
-    error StakeRightsUsed(
+    error GovPowerUsed(
         address tokenAddress,
         uint256 round,
         uint256 memberId
@@ -113,7 +113,7 @@ interface IStakeEvents {
         uint256 round,
         uint256 previous,
         uint256 promisedWaitingPhases,
-        uint256 govVotesAdded
+        uint256 govPowerAdded
     );
     event LiquidityStaked(
         address indexed tokenAddress,
@@ -125,11 +125,11 @@ interface IStakeEvents {
         uint256 parentTokenAmount,
         uint256 promisedWaitingPhases,
         uint256 prevPromisedWaitingPhases,
-        uint256 govVotesAdded,
+        uint256 govPowerAdded,
         uint256 liquiditySharesAdded,
         uint256 liquidityShares,
         uint256 totalLiquidityShares,
-        uint256 totalGovVotes,
+        uint256 totalGovPower,
         uint256 totalWithdrawableLp
     );
     event BoostStaked(
@@ -141,23 +141,23 @@ interface IStakeEvents {
         uint256 boostAmount,
         uint256 promisedWaitingPhases,
         uint256 prevPromisedWaitingPhases,
-        uint256 govVotesAdded,
-        uint256 govVotes,
+        uint256 govPowerAdded,
+        uint256 govPower,
         uint256 boostShares,
         uint256 totalBoostShares,
         uint256 totalValidBoostShares,
-        uint256 totalGovVotes
+        uint256 totalGovPower
     );
     event Unstaked(
         address indexed tokenAddress,
         uint256 indexed round,
         uint256 indexed memberId,
         uint256 promisedWaitingPhases,
-        uint256 govVotes,
+        uint256 govPowerRemoved,
         uint256 liquidityShares,
         uint256 boostShares,
         uint256 totalValidBoostShares,
-        uint256 totalGovVotes
+        uint256 totalGovPower
     );
     event StakeWithdrawn(
         address indexed tokenAddress,
@@ -201,13 +201,13 @@ interface IStakeEvents {
         uint256 indexed targetMemberId,
         uint256 liquiditySharesMerged,
         uint256 boostSharesMerged,
-        uint256 targetGovVotes,
+        uint256 targetGovPower,
         uint256 targetLiquidityShares,
         uint256 targetBoostShares,
         uint256 targetPromisedWaitingPhases,
-        uint256 prevSourceGovVotes,
+        uint256 prevSourceGovPower,
         uint256 prevSourcePromisedWaitingPhases,
-        uint256 totalGovVotes
+        uint256 totalGovPower
     );
 }
 
@@ -226,15 +226,19 @@ interface IStake is IStakeErrors, IStakeEvents {
         uint256 promisedWaitingPhases,
         uint256 memberId,
         uint256 deadline
-    ) external returns (uint256 govVotesAdded, uint256 liquiditySharesAdded);
+    ) external returns (uint256 govPowerAdded, uint256 liquiditySharesAdded);
     function stakeBoost(
         address tokenAddress,
         uint256 boostAmount,
         uint256 promisedWaitingPhases,
         uint256 memberId,
         uint256 deadline
-    ) external returns (uint256 govVotesAdded);
-    function increasePromisedWaitingPhases(address tokenAddress, uint256 memberId, uint256 promisedWaitingPhases) external returns (uint256 govVotesAdded);
+    ) external returns (uint256 govPowerAdded);
+    function increasePromisedWaitingPhases(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 promisedWaitingPhases
+    ) external returns (uint256 govPowerAdded);
     function unstake(address tokenAddress, uint256 memberId) external;
     function withdraw(address tokenAddress, uint256 memberId, uint256 deadline) external;
     function lastMajorStakeRound(address tokenAddress, uint256 memberId) external view returns (uint256);
@@ -262,12 +266,25 @@ interface IStake is IStakeErrors, IStakeEvents {
             uint256 unlockRequestPhase,
             uint256 tokenAmountForLiquidity,
             uint256 parentTokenAmountForLiquidity,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         );
-    function govVotes(address tokenAddress, uint256 round, uint256 memberId) external view returns (uint256);
-    function totalGovVotes(address tokenAddress, uint256 round) external view returns (uint256);
-    function totalGovVotesAdded(address tokenAddress, uint256 round) external view returns (uint256);
-    function totalGovVotesRemoved(address tokenAddress, uint256 round) external view returns (uint256);
+    function govPower(
+        address tokenAddress,
+        uint256 round,
+        uint256 memberId
+    ) external view returns (uint256 memberGovPower);
+    function totalGovPower(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 communityGovPower);
+    function totalGovPowerAdded(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 govPowerAdded);
+    function totalGovPowerRemoved(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 govPowerRemoved);
     function totalStake(address tokenAddress)
         external view returns (
             uint256 totalLiquidityShares,
@@ -277,7 +294,7 @@ interface IStake is IStakeErrors, IStakeEvents {
             uint256 totalBoostShares,
             uint256 tokenAmountForLiquidity,
             uint256 parentTokenAmountForLiquidity,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         );
     function canWithdraw(address tokenAddress, uint256 memberId) external view returns (bool);
     function validBoostShares(

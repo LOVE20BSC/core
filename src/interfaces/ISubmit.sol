@@ -43,16 +43,16 @@ interface ISubmitErrors {
     error ZeroTargetAddress();
     error CallbackTargetNotContract(address target);
     error NotMemberOwner(uint256 memberId);
-    error NoGovVotes(address tokenAddress);
+    error ZeroTotalGovPower(address tokenAddress);
     error ProposalNotFound(
         address tokenAddress,
         uint256 proposalId
     );
-    error InsufficientSubmitPower(
+    error InsufficientGovPower(
         address tokenAddress,
         uint256 memberId,
-        uint256 validVotes,
-        uint256 requiredVotes
+        uint256 required,
+        uint256 available
     );
     error SubmitRoundFull(
         address tokenAddress,

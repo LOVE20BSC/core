@@ -68,23 +68,26 @@ contract Submit is ISubmit {
         address tokenAddress,
         uint256 memberId
     ) public view returns (bool) {
-        (uint256 validVotes, uint256 requiredVotes, ) = _submitPower(tokenAddress, currentRound(), memberId);
-        return _meetsSubmitPower(validVotes, requiredVotes);
+        (uint256 memberGovPower, uint256 requiredGovPower, ) = _submitPower(tokenAddress, currentRound(), memberId);
+        return _meetsSubmitPower(memberGovPower, requiredGovPower);
     }
 
     function _submitPower(
         address tokenAddress,
         uint256 round,
         uint256 memberId
-    ) private view returns (uint256 validVotes, uint256 requiredVotes, uint256 totalVotes) {
+    ) private view returns (uint256 memberGovPower, uint256 requiredGovPower, uint256 totalGovPower) {
         IStake stake = IStake(STAKE_ADDRESS);
-        validVotes = stake.govVotes(tokenAddress, round, memberId);
-        totalVotes = stake.totalGovVotes(tokenAddress, round);
-        requiredVotes = Math.mulDiv(totalVotes, SUBMIT_MIN_RATIO, PRECISION, Math.Rounding.Ceil);
+        memberGovPower = stake.govPower(tokenAddress, round, memberId);
+        totalGovPower = stake.totalGovPower(tokenAddress, round);
+        requiredGovPower = Math.mulDiv(totalGovPower, SUBMIT_MIN_RATIO, PRECISION, Math.Rounding.Ceil);
     }
 
-    function _meetsSubmitPower(uint256 validVotes, uint256 requiredVotes) private pure returns (bool) {
-        return requiredVotes != 0 && validVotes >= requiredVotes;
+    function _meetsSubmitPower(
+        uint256 memberGovPower,
+        uint256 requiredGovPower
+    ) private pure returns (bool) {
+        return requiredGovPower != 0 && memberGovPower >= requiredGovPower;
     }
 
     function _checkSubmitPower(
@@ -92,12 +95,13 @@ contract Submit is ISubmit {
         uint256 round,
         uint256 memberId
     ) private view {
-        (uint256 validVotes, uint256 requiredVotes, uint256 totalVotes) = _submitPower(tokenAddress, round, memberId);
-        if (totalVotes == 0) {
-            revert NoGovVotes(tokenAddress);
+        (uint256 memberGovPower, uint256 requiredGovPower, uint256 totalGovPower) =
+            _submitPower(tokenAddress, round, memberId);
+        if (totalGovPower == 0) {
+            revert ZeroTotalGovPower(tokenAddress);
         }
-        if (!_meetsSubmitPower(validVotes, requiredVotes)) {
-            revert InsufficientSubmitPower(tokenAddress, memberId, validVotes, requiredVotes);
+        if (!_meetsSubmitPower(memberGovPower, requiredGovPower)) {
+            revert InsufficientGovPower(tokenAddress, memberId, requiredGovPower, memberGovPower);
         }
     }
 

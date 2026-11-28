@@ -131,23 +131,25 @@ proposalReward = (proposalRewardAmount × proposalVotes) / totalVotes
 
 有票但未达标的提案可在轮末按相同公式逐项释放预留。全轮均未达标时，最后一项同时释放池中取整余数。
 
-## 6. 投票权重计算（来自 Stake 合约）
+## 6. 治理权与加速份额
 
-### 6.1 质押投票权
+### 6.1 治理权和当轮可投票数
 ```
-govVotes = liquidityShares × promisedWaitingPhases
+govPower = liquidityShares × promisedWaitingPhases
 ```
 
 其中：
-- `liquidityShares`: 成员质押的流动性质押份额
-- `promisedWaitingPhases`: 承诺的等待阶段数（1-100）
+- `liquidityShares` 为尚未申请解锁的流动性质押份额
+- `promisedWaitingPhases` 为承诺解锁期的阶段数
 
-### 6.2 Boost 值
+每次投票时，本轮已投加本次票数不得超过当前治理权。已经投出的票数照原数记录。
+
+### 6.2 加速份额快照
 ```
-memberBoost = stakedBoostOfVotersByMemberId[tokenAddress][round][memberId]
+memberBoost = Vote.voterBoost(tokenAddress, round, memberId)
 ```
 
-由 Vote 合约在投票时记录，来自 Stake 合约的 `govVotes`
+Vote 在投票时读取 `Stake.validBoostShares` 并记录该轮加速份额。
 
 ## 7. 测试场景数学模型
 
@@ -296,7 +298,7 @@ totalRewardBurned += lastRelease
 ```
 stakeLiquidity(5000 tokens, promisedWaitingPhases=1)
 liquidityShares1 = f(5000) // 由 Uniswap Pair 计算
-govVotes1 = liquidityShares1 × 1
+govPower1 = liquidityShares1 × 1
 ```
 
 **投票**:
@@ -314,7 +316,7 @@ liquidityShares = 0
 ```
 stakeLiquidity(3000 tokens, promisedWaitingPhases=1)
 liquidityShares2 = f(3000) // 通常 < liquidityShares1
-govVotes2 = liquidityShares2 × 1
+govPower2 = liquidityShares2 × 1
 ```
 
 **投票**:
@@ -325,7 +327,7 @@ member1 votes: 60 (更少，因为质押少了)
 **激励对比**:
 ```
 由于 liquidityShares2 < liquidityShares1
-且 govVotes2 < govVotes1
+且 govPower2 < govPower1
 因此 round2Reward < round1Reward
 ```
 

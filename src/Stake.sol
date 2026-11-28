@@ -4,7 +4,7 @@ pragma solidity =0.8.37;
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {RoundHistoryUint256} from "@libs/RoundHistoryUint256.sol";
+import {StakeRoundHistory, StakeRoundHistoryState} from "./StakeRoundHistory.sol";
 import {IPhase} from "./interfaces/IPhase.sol";
 import {ILaunch} from "./interfaces/ILaunch.sol";
 import {ISubmit} from "./interfaces/ISubmit.sol";
@@ -26,13 +26,13 @@ struct AddedLiquidity {
 struct MergedStake {
     uint256 liquidityShares;
     uint256 boostShares;
-    uint256 prevSourceGovVotes;
+    uint256 prevSourceGovPower;
     uint256 prevSourcePromisedWaitingPhases;
-    uint256 targetGovVotes;
+    uint256 targetGovPower;
     uint256 targetLiquidityShares;
     uint256 targetBoostShares;
     uint256 targetPromisedWaitingPhases;
-    uint256 totalGovVotes;
+    uint256 totalGovPower;
 }
 
 struct PairSnapshot {
@@ -62,11 +62,11 @@ struct LiquidityStakedPayload {
     uint256 parentTokenAmount;
     uint256 promisedWaitingPhases;
     uint256 prevPromisedWaitingPhases;
-    uint256 govVotesAdded;
+    uint256 govPowerAdded;
     uint256 liquiditySharesAdded;
     uint256 liquidityShares;
     uint256 totalLiquidityShares;
-    uint256 totalGovVotes;
+    uint256 totalGovPower;
     uint256 totalWithdrawableLp;
 }
 
@@ -79,16 +79,16 @@ struct BoostStakedPayload {
     uint256 boostAmount;
     uint256 promisedWaitingPhases;
     uint256 prevPromisedWaitingPhases;
-    uint256 govVotesAdded;
-    uint256 govVotes;
+    uint256 govPowerAdded;
+    uint256 govPower;
     uint256 boostShares;
     uint256 totalBoostShares;
     uint256 totalValidBoostShares;
-    uint256 totalGovVotes;
+    uint256 totalGovPower;
 }
 
 contract Stake is IStake {
-    using RoundHistoryUint256 for RoundHistoryUint256.History;
+    using StakeRoundHistory for StakeRoundHistoryState;
     using SafeERC20 for IERC20;
 
     uint256 private constant PRECISION = 1e18;
@@ -121,18 +121,7 @@ contract Stake is IStake {
     mapping(address => uint256) internal _totalBurnedToken;
     // tokenAddress => cumulative parent tokens burned during fee settlements
     mapping(address => uint256) internal _totalParentTokenBurned;
-    // tokenAddress => cumulative governance votes added, by round
-    mapping(address => RoundHistoryUint256.History) internal _totalGovVotesAdded;
-    // tokenAddress => cumulative governance votes removed, by round
-    mapping(address => RoundHistoryUint256.History) internal _totalGovVotesRemoved;
-    // tokenAddress => cumulative active boost shares added, by round
-    mapping(address => RoundHistoryUint256.History) internal _totalValidBoostSharesAdded;
-    // tokenAddress => cumulative active boost shares removed, by round
-    mapping(address => RoundHistoryUint256.History) internal _totalValidBoostSharesRemoved;
-    // tokenAddress => memberId => governance vote history
-    mapping(address => mapping(uint256 => RoundHistoryUint256.History)) internal _govVotesByMember;
-    // tokenAddress => memberId => active boost share history
-    mapping(address => mapping(uint256 => RoundHistoryUint256.History)) internal _validBoostSharesByMember;
+    StakeRoundHistoryState internal _roundHistory;
     // tokenAddress => phase of the last realised settlement; one settlement per community per phase
     mapping(address => uint256) internal _lastSettlePhase;
     // tokenAddress => tracked community-token liquidity principal
@@ -217,7 +206,7 @@ contract Stake is IStake {
         uint256 promisedWaitingPhases,
         uint256 memberId,
         uint256 deadline
-    ) external nonExpired(deadline) returns (uint256 govVotesAdded, uint256 liquiditySharesAdded) {
+    ) external nonExpired(deadline) returns (uint256 govPowerAdded, uint256 liquiditySharesAdded) {
         return _stakeLiquidity(tokenAddress, tokenAmount, parentTokenAmount, promisedWaitingPhases, memberId);
     }
 
@@ -227,7 +216,7 @@ contract Stake is IStake {
         uint256 parentTokenAmount,
         uint256 promisedWaitingPhases,
         uint256 memberId
-    ) private returns (uint256 govVotesAdded, uint256 liquiditySharesAdded) {
+    ) private returns (uint256 govPowerAdded, uint256 liquiditySharesAdded) {
         if (tokenAmount == 0) revert ZeroTokenAmount();
         if (parentTokenAmount == 0) revert ZeroParentTokenAmount();
         _checkPromisedWaitingPhases(promisedWaitingPhases);
@@ -254,13 +243,13 @@ contract Stake is IStake {
     function stakeBoost(address tokenAddress, uint256 boostAmount, uint256 promisedWaitingPhases, uint256 memberId, uint256 deadline)
         external
         nonExpired(deadline)
-        returns (uint256 govVotesAdded)
+        returns (uint256 govPowerAdded)
     {
         return _stakeBoost(tokenAddress, boostAmount, promisedWaitingPhases, memberId);
     }
 
     function _stakeBoost(address tokenAddress, uint256 boostAmount, uint256 promisedWaitingPhases, uint256 memberId)
-        private returns (uint256 govVotesAdded)
+        private returns (uint256 govPowerAdded)
     {
         if (boostAmount == 0) revert ZeroBoostAmount();
         _checkPromisedWaitingPhases(promisedWaitingPhases);
@@ -291,21 +280,21 @@ contract Stake is IStake {
         totals.totalBoostShares += boostAmount;
 
         if (promisedWaitingPhases > write.prevPromisedWaitingPhases) {
-            govVotesAdded = member.liquidityShares * (promisedWaitingPhases - write.prevPromisedWaitingPhases);
+            govPowerAdded = member.liquidityShares * (promisedWaitingPhases - write.prevPromisedWaitingPhases);
             member.promisedWaitingPhases = promisedWaitingPhases;
-            _totalGovVotesAdded[tokenAddress].increase(round, govVotesAdded);
-            _govVotesByMember[tokenAddress][memberId].increase(round, govVotesAdded);
+            _roundHistory.addGovPower(tokenAddress, round, memberId, govPowerAdded);
         }
 
-        _validBoostSharesByMember[tokenAddress][memberId].increase(round, boostAmount);
-        _totalValidBoostSharesAdded[tokenAddress].increase(round, boostAmount);
+        _roundHistory.addBoostShares(tokenAddress, round, memberId, boostAmount);
 
-        _emitBoostStaked(_boostStakedPayload(tokenAddress, write, boostAmount, govVotesAdded));
+        _emitBoostStaked(_boostStakedPayload(tokenAddress, write, boostAmount, govPowerAdded));
     }
 
-    function increasePromisedWaitingPhases(address tokenAddress, uint256 memberId, uint256 promisedWaitingPhases)
-        external onlyMemberOwner(memberId) returns (uint256 govVotesAdded)
-    {
+    function increasePromisedWaitingPhases(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 promisedWaitingPhases
+    ) external onlyMemberOwner(memberId) returns (uint256 govPowerAdded) {
         _checkToken(tokenAddress);
         _checkPromisedWaitingPhases(promisedWaitingPhases);
         MemberStake storage member = _memberStake[tokenAddress][memberId];
@@ -314,17 +303,16 @@ contract Stake is IStake {
         uint256 previous = member.promisedWaitingPhases;
         if (promisedWaitingPhases < previous) revert PromisedWaitingPhasesDecreased(promisedWaitingPhases, previous);
         uint256 round = _checkActiveRound();
-        govVotesAdded = member.liquidityShares * (promisedWaitingPhases - previous);
+        govPowerAdded = member.liquidityShares * (promisedWaitingPhases - previous);
         member.promisedWaitingPhases = promisedWaitingPhases;
-        _totalGovVotesAdded[tokenAddress].increase(round, govVotesAdded);
-        _govVotesByMember[tokenAddress][memberId].increase(round, govVotesAdded);
+        _roundHistory.addGovPower(tokenAddress, round, memberId, govPowerAdded);
         emit PromisedWaitingPhasesIncreased({
             tokenAddress: tokenAddress,
             memberId: memberId,
             round: round,
             previous: previous,
             promisedWaitingPhases: promisedWaitingPhases,
-            govVotesAdded: govVotesAdded
+            govPowerAdded: govPowerAdded
         });
     }
 
@@ -336,35 +324,29 @@ contract Stake is IStake {
         _checkStakedLiquidity(member, tokenAddress, memberId);
 
         uint256 round = _currentRound();
-        if (_hasUsedStakeRights(tokenAddress, round, memberId)) {
-            revert StakeRightsUsed(tokenAddress, round, memberId);
+        if (_hasUsedGovPower(tokenAddress, round, memberId)) {
+            revert GovPowerUsed(tokenAddress, round, memberId);
         }
 
-        uint256 govVotesRemoved = _govVotesOf(member);
+        uint256 govPowerRemoved = _govPowerOf(member);
         uint256 boostShares = member.boostShares;
 
         member.unlockRequestPhase = round;
-        _totalGovVotesRemoved[tokenAddress].increase(round, govVotesRemoved);
-        _govVotesByMember[tokenAddress][memberId].decrease(round, govVotesRemoved);
+        _roundHistory.recordUnlock(tokenAddress, round, memberId, govPowerRemoved, boostShares);
 
-        if (boostShares > 0) {
-            _validBoostSharesByMember[tokenAddress][memberId].decrease(round, boostShares);
-            _totalValidBoostSharesRemoved[tokenAddress].increase(round, boostShares);
-        }
-
-        uint256 validBoostSharesTotal = _totalValidBoostSharesAt(tokenAddress, round);
-        uint256 govVotesTotal = _totalGovVotesAt(tokenAddress, round);
+        uint256 validBoostSharesTotal = _roundHistory.totalValidBoostShares(tokenAddress, round);
+        uint256 totalGovPowerAfter = _roundHistory.totalGovPower(tokenAddress, round);
 
         emit Unstaked({
             tokenAddress: tokenAddress,
             round: round,
             memberId: memberId,
             promisedWaitingPhases: member.promisedWaitingPhases,
-            govVotes: govVotesRemoved,
+            govPowerRemoved: govPowerRemoved,
             liquidityShares: member.liquidityShares,
             boostShares: member.boostShares,
             totalValidBoostShares: validBoostSharesTotal,
-            totalGovVotes: govVotesTotal
+            totalGovPower: totalGovPowerAfter
         });
     }
 
@@ -442,8 +424,8 @@ contract Stake is IStake {
         _checkStakedLiquidity(source, tokenAddress, sourceMemberId);
 
         uint256 round = _currentRound();
-        if (_hasUsedStakeRights(tokenAddress, round, sourceMemberId)) {
-            revert StakeRightsUsed(tokenAddress, round, sourceMemberId);
+        if (_hasUsedGovPower(tokenAddress, round, sourceMemberId)) {
+            revert GovPowerUsed(tokenAddress, round, sourceMemberId);
         }
 
         uint256 mergeAfter = lastMajorStakeRound[tokenAddress][sourceMemberId] + source.promisedWaitingPhases;
@@ -452,10 +434,6 @@ contract Stake is IStake {
         bool targetHadPosition = target.liquidityShares != 0 || target.boostShares != 0;
 
         MergedStake memory merged = _mergeIntoTarget(tokenAddress, round, sourceMemberId, targetMemberId);
-
-        if (merged.boostShares > 0) {
-            _moveBoostHistory(tokenAddress, round, sourceMemberId, targetMemberId, merged.boostShares);
-        }
 
         if (merged.boostShares > 0 && targetHadPosition) {
             uint256 targetBoostShares = _memberStake[tokenAddress][targetMemberId].boostShares;
@@ -472,13 +450,13 @@ contract Stake is IStake {
             targetMemberId: targetMemberId,
             liquiditySharesMerged: merged.liquidityShares,
             boostSharesMerged: merged.boostShares,
-            targetGovVotes: merged.targetGovVotes,
+            targetGovPower: merged.targetGovPower,
             targetLiquidityShares: merged.targetLiquidityShares,
             targetBoostShares: merged.targetBoostShares,
             targetPromisedWaitingPhases: merged.targetPromisedWaitingPhases,
-            prevSourceGovVotes: merged.prevSourceGovVotes,
+            prevSourceGovPower: merged.prevSourceGovPower,
             prevSourcePromisedWaitingPhases: merged.prevSourcePromisedWaitingPhases,
-            totalGovVotes: merged.totalGovVotes
+            totalGovPower: merged.totalGovPower
         });
     }
 
@@ -494,28 +472,37 @@ contract Stake is IStake {
         return _totalParentTokenBurned[tokenAddress];
     }
 
-    function govVotes(address tokenAddress, uint256 round, uint256 memberId)
-        external
-        view
-        returns (uint256)
-    {
+    function govPower(
+        address tokenAddress,
+        uint256 round,
+        uint256 memberId
+    ) external view returns (uint256 memberGovPower) {
         _checkRoundStarted(round);
-        return _govVotesByMember[tokenAddress][memberId].value(round);
+        return _roundHistory.govPower(tokenAddress, round, memberId);
     }
 
-    function totalGovVotes(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalGovPower(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 communityGovPower) {
         _checkRoundStarted(round);
-        return _totalGovVotesAt(tokenAddress, round);
+        return _roundHistory.totalGovPower(tokenAddress, round);
     }
 
-    function totalGovVotesAdded(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalGovPowerAdded(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 govPowerAdded) {
         _checkRoundStarted(round);
-        return _totalGovVotesAdded[tokenAddress].value(round);
+        return _roundHistory.totalGovPowerAdded(tokenAddress, round);
     }
 
-    function totalGovVotesRemoved(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalGovPowerRemoved(
+        address tokenAddress,
+        uint256 round
+    ) external view returns (uint256 govPowerRemoved) {
         _checkRoundStarted(round);
-        return _totalGovVotesRemoved[tokenAddress].value(round);
+        return _roundHistory.totalGovPowerRemoved(tokenAddress, round);
     }
 
     function memberStake(address tokenAddress, uint256 memberId)
@@ -528,7 +515,7 @@ contract Stake is IStake {
             uint256 unlockRequestPhase,
             uint256 tokenAmountForLiquidity,
             uint256 parentTokenAmountForLiquidity,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         )
     {
         MemberStake storage member = _memberStake[tokenAddress][memberId];
@@ -536,7 +523,7 @@ contract Stake is IStake {
         boostShares = member.boostShares;
         promisedWaitingPhases = member.promisedWaitingPhases;
         unlockRequestPhase = member.unlockRequestPhase;
-        firstGovVoteRound = member.firstGovVoteRound;
+        firstGovPowerRound = member.firstGovPowerRound;
 
         TotalStake storage totals = _totalStake[tokenAddress];
         address pair = _pairAddressByTokenAddress[tokenAddress];
@@ -567,18 +554,18 @@ contract Stake is IStake {
             uint256 totalBoostShares,
             uint256 tokenAmountForLiquidity,
             uint256 parentTokenAmountForLiquidity,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         )
     {
         TotalStake storage totals = _totalStake[tokenAddress];
         totalLiquidityShares = totals.totalLiquidityShares;
         totalLp = totals.lastFeeLp + totals.lastWithdrawableLp;
         totalBoostShares = totals.totalBoostShares;
-        firstGovVoteRound = totals.firstGovVoteRound;
+        firstGovPowerRound = totals.firstGovPowerRound;
 
         address pair = _pairAddressByTokenAddress[tokenAddress];
         if (pair == address(0)) {
-            return (totalLiquidityShares, totalLp, 0, 0, totalBoostShares, 0, 0, firstGovVoteRound);
+            return (totalLiquidityShares, totalLp, 0, 0, totalBoostShares, 0, 0, firstGovPowerRound);
         }
 
         PairSnapshot memory snapshot = _pairSnapshot(pair, tokenAddress);
@@ -615,22 +602,22 @@ contract Stake is IStake {
         returns (uint256)
     {
         _checkRoundStarted(round);
-        return _validBoostSharesByMember[tokenAddress][memberId].value(round);
+        return _roundHistory.validBoostShares(tokenAddress, round, memberId);
     }
 
     function totalValidBoostShares(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _totalValidBoostSharesAt(tokenAddress, round);
+        return _roundHistory.totalValidBoostShares(tokenAddress, round);
     }
 
     function totalValidBoostSharesAdded(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _totalValidBoostSharesAdded[tokenAddress].value(round);
+        return _roundHistory.totalValidBoostSharesAdded(tokenAddress, round);
     }
 
     function totalValidBoostSharesRemoved(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _totalValidBoostSharesRemoved[tokenAddress].value(round);
+        return _roundHistory.totalValidBoostSharesRemoved(tokenAddress, round);
     }
 
     function _currentRound() private view returns (uint256) {
@@ -640,16 +627,6 @@ contract Stake is IStake {
     function _checkRoundStarted(uint256 round) private view {
         uint256 currentRound = _currentRound();
         if (round > currentRound) revert RoundNotStarted(round, currentRound);
-    }
-
-    function _totalGovVotesAt(address tokenAddress, uint256 round) private view returns (uint256) {
-        return _totalGovVotesAdded[tokenAddress].value(round)
-            - _totalGovVotesRemoved[tokenAddress].value(round);
-    }
-
-    function _totalValidBoostSharesAt(address tokenAddress, uint256 round) private view returns (uint256) {
-        return _totalValidBoostSharesAdded[tokenAddress].value(round)
-            - _totalValidBoostSharesRemoved[tokenAddress].value(round);
     }
 
     function _boostStakeBaseAndMemberCap(
@@ -672,11 +649,11 @@ contract Stake is IStake {
             baseCap = mintedShare * LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR * BOOST_STAKE_SUPPLY_FACTOR;
         }
 
-        uint256 totalVotes = _totalGovVotesAt(tokenAddress, round);
-        if (totalVotes == 0) return (baseCap, 0);
+        uint256 totalGovPowerAtRound = _roundHistory.totalGovPower(tokenAddress, round);
+        if (totalGovPowerAtRound == 0) return (baseCap, 0);
 
-        uint256 memberVotes = _govVotesByMember[tokenAddress][memberId].value(round);
-        memberCap = Math.mulDiv(baseCap, memberVotes, totalVotes) * BOOST_STAKE_MULTIPLIER;
+        uint256 memberGovPower = _roundHistory.govPower(tokenAddress, round, memberId);
+        memberCap = Math.mulDiv(baseCap, memberGovPower, totalGovPowerAtRound) * BOOST_STAKE_MULTIPLIER;
     }
 
     function _checkBoostCap(
@@ -742,7 +719,7 @@ contract Stake is IStake {
         }
     }
 
-    function _hasUsedStakeRights(
+    function _hasUsedGovPower(
         address tokenAddress,
         uint256 round,
         uint256 memberId
@@ -781,8 +758,8 @@ contract Stake is IStake {
         merged.liquidityShares = source.liquidityShares;
         merged.boostShares = source.boostShares;
         merged.prevSourcePromisedWaitingPhases = source.promisedWaitingPhases;
-        merged.prevSourceGovVotes = _govVotesOf(source);
-        uint256 govVotesBefore = _govVotesOf(target);
+        merged.prevSourceGovPower = _govPowerOf(source);
+        uint256 govPowerBefore = _govPowerOf(target);
 
         if (merged.liquidityShares > target.liquidityShares || merged.boostShares > target.boostShares) {
             lastMajorStakeRound[tokenAddress][targetMemberId] = round;
@@ -792,37 +769,25 @@ contract Stake is IStake {
         if (targetIsEmpty) {
             target.promisedWaitingPhases = merged.prevSourcePromisedWaitingPhases;
         }
-        if (target.firstGovVoteRound == 0) target.firstGovVoteRound = round;
+        if (target.firstGovPowerRound == 0) target.firstGovPowerRound = round;
 
-        uint256 govVotesAdded = _govVotesOf(target) - govVotesBefore;
-        if (merged.prevSourceGovVotes > 0) {
-            _totalGovVotesRemoved[tokenAddress].increase(round, merged.prevSourceGovVotes);
-            _govVotesByMember[tokenAddress][sourceMemberId].decrease(round, merged.prevSourceGovVotes);
-        }
-        if (govVotesAdded > 0) {
-            _totalGovVotesAdded[tokenAddress].increase(round, govVotesAdded);
-            _govVotesByMember[tokenAddress][targetMemberId].increase(round, govVotesAdded);
-        }
-
-        merged.targetGovVotes = _govVotesOf(target);
+        merged.targetGovPower = _govPowerOf(target);
+        _roundHistory.recordMerge({
+            tokenAddress: tokenAddress,
+            round: round,
+            sourceMemberId: sourceMemberId,
+            targetMemberId: targetMemberId,
+            prevSourceGovPower: merged.prevSourceGovPower,
+            targetGovPowerAdded: merged.targetGovPower - govPowerBefore,
+            boostSharesMerged: merged.boostShares
+        });
         merged.targetLiquidityShares = target.liquidityShares;
         merged.targetBoostShares = target.boostShares;
         merged.targetPromisedWaitingPhases = target.promisedWaitingPhases;
-        merged.totalGovVotes = _totalGovVotesAt(tokenAddress, round);
+        merged.totalGovPower = _roundHistory.totalGovPower(tokenAddress, round);
 
         delete _memberStake[tokenAddress][sourceMemberId];
         delete lastMajorStakeRound[tokenAddress][sourceMemberId];
-    }
-
-    function _moveBoostHistory(
-        address tokenAddress,
-        uint256 round,
-        uint256 sourceMemberId,
-        uint256 targetMemberId,
-        uint256 shares
-    ) private {
-        _validBoostSharesByMember[tokenAddress][sourceMemberId].decrease(round, shares);
-        _validBoostSharesByMember[tokenAddress][targetMemberId].increase(round, shares);
     }
 
     function _creditLiquidity(
@@ -830,7 +795,7 @@ contract Stake is IStake {
         address pair,
         StakeWrite memory write,
         AddedLiquidity memory added
-    ) private returns (uint256 govVotesAdded, uint256 liquiditySharesAdded) {
+    ) private returns (uint256 govPowerAdded, uint256 liquiditySharesAdded) {
         MemberStake storage member = _memberStake[tokenAddress][write.memberId];
         TotalStake storage totals = _totalStake[tokenAddress];
 
@@ -838,11 +803,11 @@ contract Stake is IStake {
             ? added.lpMinted
             : (totals.totalLiquidityShares * added.lpMinted) / added.withdrawableLpBefore;
 
-        govVotesAdded = (member.liquidityShares + liquiditySharesAdded) * write.promisedWaitingPhases
-            - _govVotesOf(member);
+        govPowerAdded = (member.liquidityShares + liquiditySharesAdded) * write.promisedWaitingPhases
+            - _govPowerOf(member);
 
-        if (member.firstGovVoteRound == 0 && liquiditySharesAdded != 0) member.firstGovVoteRound = write.round;
-        if (totals.firstGovVoteRound == 0 && liquiditySharesAdded != 0) totals.firstGovVoteRound = write.round;
+        if (member.firstGovPowerRound == 0 && liquiditySharesAdded != 0) member.firstGovPowerRound = write.round;
+        if (totals.firstGovPowerRound == 0 && liquiditySharesAdded != 0) totals.firstGovPowerRound = write.round;
 
         if (liquiditySharesAdded > member.liquidityShares) lastMajorStakeRound[tokenAddress][write.memberId] = write.round;
         member.liquidityShares += liquiditySharesAdded;
@@ -850,19 +815,18 @@ contract Stake is IStake {
         totals.totalLiquidityShares += liquiditySharesAdded;
         totals.lastWithdrawableLp += added.lpMinted;
         _totalLiquidityTokenAmount[tokenAddress] += added.tokenAmount;
-        _totalGovVotesAdded[tokenAddress].increase(write.round, govVotesAdded);
-        _govVotesByMember[tokenAddress][write.memberId].increase(write.round, govVotesAdded);
+        _roundHistory.addGovPower(tokenAddress, write.round, write.memberId, govPowerAdded);
 
         _updateSqrtKBaseline(totals, pair, tokenAddress);
 
-        _emitLiquidityStaked(_liquidityStakedPayload(tokenAddress, write, added, govVotesAdded, liquiditySharesAdded));
+        _emitLiquidityStaked(_liquidityStakedPayload(tokenAddress, write, added, govPowerAdded, liquiditySharesAdded));
     }
 
     function _liquidityStakedPayload(
         address tokenAddress,
         StakeWrite memory write,
         AddedLiquidity memory added,
-        uint256 govVotesAdded,
+        uint256 govPowerAdded,
         uint256 liquiditySharesAdded
     ) private view returns (LiquidityStakedPayload memory payload) {
         MemberStake storage member = _memberStake[tokenAddress][write.memberId];
@@ -877,11 +841,11 @@ contract Stake is IStake {
         payload.parentTokenAmount = added.parentTokenAmount;
         payload.promisedWaitingPhases = write.promisedWaitingPhases;
         payload.prevPromisedWaitingPhases = write.prevPromisedWaitingPhases;
-        payload.govVotesAdded = govVotesAdded;
+        payload.govPowerAdded = govPowerAdded;
         payload.liquiditySharesAdded = liquiditySharesAdded;
         payload.liquidityShares = member.liquidityShares;
         payload.totalLiquidityShares = totals.totalLiquidityShares;
-        payload.totalGovVotes = _totalGovVotesAt(tokenAddress, write.round);
+        payload.totalGovPower = _roundHistory.totalGovPower(tokenAddress, write.round);
         payload.totalWithdrawableLp = totals.lastWithdrawableLp;
     }
 
@@ -897,11 +861,11 @@ contract Stake is IStake {
             parentTokenAmount: payload.parentTokenAmount,
             promisedWaitingPhases: payload.promisedWaitingPhases,
             prevPromisedWaitingPhases: payload.prevPromisedWaitingPhases,
-            govVotesAdded: payload.govVotesAdded,
+            govPowerAdded: payload.govPowerAdded,
             liquiditySharesAdded: payload.liquiditySharesAdded,
             liquidityShares: payload.liquidityShares,
             totalLiquidityShares: payload.totalLiquidityShares,
-            totalGovVotes: payload.totalGovVotes,
+            totalGovPower: payload.totalGovPower,
             totalWithdrawableLp: payload.totalWithdrawableLp
         });
     }
@@ -910,7 +874,7 @@ contract Stake is IStake {
         address tokenAddress,
         StakeWrite memory write,
         uint256 boostAmount,
-        uint256 govVotesAdded
+        uint256 govPowerAdded
     ) private view returns (BoostStakedPayload memory payload) {
         MemberStake storage member = _memberStake[tokenAddress][write.memberId];
         TotalStake storage totals = _totalStake[tokenAddress];
@@ -923,12 +887,12 @@ contract Stake is IStake {
         payload.boostAmount = boostAmount;
         payload.promisedWaitingPhases = write.promisedWaitingPhases;
         payload.prevPromisedWaitingPhases = write.prevPromisedWaitingPhases;
-        payload.govVotesAdded = govVotesAdded;
-        payload.govVotes = _govVotesOf(member);
+        payload.govPowerAdded = govPowerAdded;
+        payload.govPower = _govPowerOf(member);
         payload.boostShares = member.boostShares;
         payload.totalBoostShares = totals.totalBoostShares;
-        payload.totalValidBoostShares = _totalValidBoostSharesAt(tokenAddress, write.round);
-        payload.totalGovVotes = _totalGovVotesAt(tokenAddress, write.round);
+        payload.totalValidBoostShares = _roundHistory.totalValidBoostShares(tokenAddress, write.round);
+        payload.totalGovPower = _roundHistory.totalGovPower(tokenAddress, write.round);
     }
 
     function _emitBoostStaked(BoostStakedPayload memory payload) private {
@@ -942,12 +906,12 @@ contract Stake is IStake {
             boostAmount: payload.boostAmount,
             promisedWaitingPhases: payload.promisedWaitingPhases,
             prevPromisedWaitingPhases: payload.prevPromisedWaitingPhases,
-            govVotesAdded: payload.govVotesAdded,
-            govVotes: payload.govVotes,
+            govPowerAdded: payload.govPowerAdded,
+            govPower: payload.govPower,
             boostShares: payload.boostShares,
             totalBoostShares: payload.totalBoostShares,
             totalValidBoostShares: payload.totalValidBoostShares,
-            totalGovVotes: payload.totalGovVotes
+            totalGovPower: payload.totalGovPower
         });
     }
 
@@ -1282,7 +1246,7 @@ contract Stake is IStake {
         if (received != tokenAmountOut) revert InexactTokenTransfer(tokenAddress, tokenAmountOut, received);
     }
 
-    function _govVotesOf(MemberStake storage member) private view returns (uint256) {
+    function _govPowerOf(MemberStake storage member) private view returns (uint256) {
         return member.liquidityShares * member.promisedWaitingPhases;
     }
 }

@@ -89,7 +89,7 @@ contract Vote is IVote {
         uint256 round = currentRound();
         uint256 voteLimit = _maxVoteAmount(tokenAddress, round, memberId);
         if (voteLimit == 0) {
-            revert NoVotingPower(tokenAddress, memberId);
+            revert ZeroGovPower(tokenAddress, memberId);
         }
 
         for (uint256 i = 0; i < proposalIds.length; i++) {
@@ -277,15 +277,15 @@ contract Vote is IVote {
         {
             bool isFirstVoteByMember = _voteAmountByMemberIdByProposalId[tokenAddress][round][memberId][proposalId] == 0;
             bool isFirstVoteOnProposal = _voteAmountByProposalId[tokenAddress][round][proposalId] == 0;
-            uint256 memberVoteAfter = _voteAmountByMemberId[tokenAddress][round][memberId] + voteAmount;
-            if (memberVoteAfter > voteLimit) {
+            uint256 cumulativeVoteAmount = _voteAmountByMemberId[tokenAddress][round][memberId] + voteAmount;
+            if (cumulativeVoteAmount > voteLimit) {
                 // forge-lint: disable-next-item(require-revert-in-loop)
-                revert VoteLimitExceeded(tokenAddress, round, memberId, memberVoteAfter, voteLimit);
+                revert VoteLimitExceeded(tokenAddress, round, memberId, cumulativeVoteAmount, voteLimit);
             }
 
             _totalVoteAmountByRound[tokenAddress][round] += voteAmount;
             _voteAmountByProposalId[tokenAddress][round][proposalId] += voteAmount;
-            _voteAmountByMemberId[tokenAddress][round][memberId] = memberVoteAfter;
+            _voteAmountByMemberId[tokenAddress][round][memberId] = cumulativeVoteAmount;
             _voteAmountByMemberIdByProposalId[tokenAddress][round][memberId][proposalId] += voteAmount;
 
             if (isFirstVoteByMember) {
@@ -313,7 +313,7 @@ contract Vote is IVote {
     }
 
     function _maxVoteAmount(address tokenAddress, uint256 round, uint256 memberId) internal view returns (uint256) {
-        return IStake(STAKE_ADDRESS).govVotes(tokenAddress, round, memberId);
+        return IStake(STAKE_ADDRESS).govPower(tokenAddress, round, memberId);
     }
 
     function _emitVoteCast(

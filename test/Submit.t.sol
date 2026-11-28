@@ -31,49 +31,49 @@ interface SubmitVm {
 contract MockStake {
     address public PHASE_ADDRESS;
 
-    mapping(address => mapping(uint256 => uint256)) private _defaultValidVotes; // token => member => votes
-    mapping(address => uint256) private _defaultGlobalVotes; // token => votes
-    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) private _validVotesByRound; // token => round => member => votes
-    mapping(address => mapping(uint256 => uint256)) private _globalVotesByRound; // token => round => votes
-    mapping(address => mapping(uint256 => mapping(uint256 => bool))) private _validVoteRecorded; // token => round => member
-    mapping(address => mapping(uint256 => bool)) private _globalVoteRecorded; // token => round
+    mapping(address => mapping(uint256 => uint256)) private _defaultGovPower; // token => member => govPowerAmount
+    mapping(address => uint256) private _defaultTotalGovPower; // token => govPowerAmount
+    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) private _govPowerByRound; // token => round => member => govPowerAmount
+    mapping(address => mapping(uint256 => uint256)) private _totalGovPowerByRound; // token => round => govPowerAmount
+    mapping(address => mapping(uint256 => mapping(uint256 => bool))) private _govPowerRecorded; // token => round => member
+    mapping(address => mapping(uint256 => bool)) private _totalGovPowerRecorded; // token => round
 
     constructor(address phaseAddress) {
         PHASE_ADDRESS = phaseAddress;
     }
 
-    function setGovVotes(address token, uint256 memberId, uint256 votes) external {
-        _defaultValidVotes[token][memberId] = votes;
+    function setGovPower(address token, uint256 memberId, uint256 govPowerAmount) external {
+        _defaultGovPower[token][memberId] = govPowerAmount;
     }
 
-    function setGlobalGovVotes(address token, uint256 votes) external {
-        _defaultGlobalVotes[token] = votes;
+    function setTotalGovPower(address token, uint256 govPowerAmount) external {
+        _defaultTotalGovPower[token] = govPowerAmount;
     }
 
-    function setGovVotesAtRound(address token, uint256 round, uint256 memberId, uint256 votes) external {
-        _validVotesByRound[token][round][memberId] = votes;
-        _validVoteRecorded[token][round][memberId] = true;
+    function setGovPowerAtRound(address token, uint256 round, uint256 memberId, uint256 govPowerAmount) external {
+        _govPowerByRound[token][round][memberId] = govPowerAmount;
+        _govPowerRecorded[token][round][memberId] = true;
     }
 
-    function setGlobalGovVotesAtRound(address token, uint256 round, uint256 votes) external {
-        _globalVotesByRound[token][round] = votes;
-        _globalVoteRecorded[token][round] = true;
+    function setTotalGovPowerAtRound(address token, uint256 round, uint256 govPowerAmount) external {
+        _totalGovPowerByRound[token][round] = govPowerAmount;
+        _totalGovPowerRecorded[token][round] = true;
     }
 
-    function govVotes(address token, uint256 round, uint256 memberId) external view returns (uint256) {
+    function govPower(address token, uint256 round, uint256 memberId) external view returns (uint256) {
         _checkRoundStarted(round);
-        if (_validVoteRecorded[token][round][memberId]) {
-            return _validVotesByRound[token][round][memberId];
+        if (_govPowerRecorded[token][round][memberId]) {
+            return _govPowerByRound[token][round][memberId];
         }
-        return _defaultValidVotes[token][memberId];
+        return _defaultGovPower[token][memberId];
     }
 
-    function totalGovVotes(address token, uint256 round) external view returns (uint256) {
+    function totalGovPower(address token, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        if (_globalVoteRecorded[token][round]) {
-            return _globalVotesByRound[token][round];
+        if (_totalGovPowerRecorded[token][round]) {
+            return _totalGovPowerByRound[token][round];
         }
-        return _defaultGlobalVotes[token];
+        return _defaultTotalGovPower[token];
     }
 
     function _checkRoundStarted(uint256 round) private view {
@@ -214,12 +214,12 @@ contract SubmitTest {
         memberNFT = new MockMemberNFT();
         submit = new Submit(address(phase), address(stake), address(memberNFT), 1e16);
 
-        // Setup default member ownership and voting power
+        // Setup default member ownership and governance power
         memberNFT.setOwner(1, address(this));
         memberNFT.setOwner(2, ALICE);
         memberNFT.setOwner(3, BOB);
-        stake.setGovVotes(TOKEN, 1, 100);
-        stake.setGlobalGovVotes(TOKEN, 1000);
+        stake.setGovPower(TOKEN, 1, 100);
+        stake.setTotalGovPower(TOKEN, 1000);
     }
 
     // ============ Constructor Tests ============
@@ -233,36 +233,36 @@ contract SubmitTest {
 
     // ============ Permission Tests ============
 
-    function testCanSubmitWithSufficientVotes() external view {
+    function testCanSubmitWithSufficientGovPower() external view {
         require(submit.canSubmit(TOKEN, 1), "should be able to submit");
     }
 
-    function testCannotSubmitWithInsufficientVotes() external {
-        stake.setGovVotes(TOKEN, 1, 9);
+    function testCannotSubmitWithInsufficientGovPower() external {
+        stake.setGovPower(TOKEN, 1, 9);
         require(!submit.canSubmit(TOKEN, 1), "should not be able to submit");
     }
 
-    function testCannotSubmitWithZeroGlobalVotes() external {
-        stake.setGlobalGovVotes(TOKEN, 0);
+    function testCannotSubmitWithZeroTotalGovPower() external {
+        stake.setTotalGovPower(TOKEN, 0);
         require(!submit.canSubmit(TOKEN, 1), "should not submit with zero global");
     }
 
-    function testCannotSubmitWithZeroValidVotes() external {
-        stake.setGovVotes(TOKEN, 1, 0);
+    function testCannotSubmitWithZeroMemberGovPower() external {
+        stake.setGovPower(TOKEN, 1, 0);
         require(!submit.canSubmit(TOKEN, 1), "should not submit with zero valid");
     }
 
     function testCanSubmitExactThreshold() external {
-        stake.setGovVotes(TOKEN, 1, 10);
+        stake.setGovPower(TOKEN, 1, 10);
         require(submit.canSubmit(TOKEN, 1), "should submit at exact threshold");
     }
 
     function testCeilThresholdRoundsUpAgainstPartialVote() external {
-        stake.setGlobalGovVotes(TOKEN, 1001);
-        stake.setGovVotes(TOKEN, 1, 10);
+        stake.setTotalGovPower(TOKEN, 1001);
+        stake.setGovPower(TOKEN, 1, 10);
         require(!submit.canSubmit(TOKEN, 1), "10/1001 below the ceil threshold 11");
 
-        stake.setGovVotes(TOKEN, 1, 11);
+        stake.setGovPower(TOKEN, 1, 11);
         require(submit.canSubmit(TOKEN, 1), "11/1001 reaches the ceil threshold");
     }
 
@@ -272,33 +272,33 @@ contract SubmitTest {
         uint256 roundOne = phase.currentPhase();
         require(roundOne == 1, "fixture starts in round 1");
 
-        stake.setGovVotesAtRound(TOKEN, roundOne, 1, 100);
-        stake.setGlobalGovVotesAtRound(TOKEN, roundOne, 1000);
+        stake.setGovPowerAtRound(TOKEN, roundOne, 1, 100);
+        stake.setTotalGovPowerAtRound(TOKEN, roundOne, 1000);
         require(submit.canSubmit(TOKEN, 1), "round 1 has enough weight");
 
         vm.roll(200);
         uint256 roundTwo = phase.currentPhase();
         require(roundTwo == roundOne + 1, "phase advanced");
 
-        stake.setGovVotesAtRound(TOKEN, roundTwo, 1, 9);
-        stake.setGlobalGovVotesAtRound(TOKEN, roundTwo, 1000);
+        stake.setGovPowerAtRound(TOKEN, roundTwo, 1, 9);
+        stake.setTotalGovPowerAtRound(TOKEN, roundTwo, 1000);
         require(!submit.canSubmit(TOKEN, 1), "round 1 weight must not carry into round 2");
 
-        stake.setGovVotesAtRound(TOKEN, roundOne, 1, 9);
-        stake.setGovVotesAtRound(TOKEN, roundTwo, 1, 100);
+        stake.setGovPowerAtRound(TOKEN, roundOne, 1, 9);
+        stake.setGovPowerAtRound(TOKEN, roundTwo, 1, 100);
         require(submit.canSubmit(TOKEN, 1), "round 2 weight must be used");
 
-        require(stake.govVotes(TOKEN, roundOne, 1) == 9, "round 1 record must stay");
-        require(stake.govVotes(TOKEN, roundTwo, 1) == 100, "round 2 record must stay");
+        require(stake.govPower(TOKEN, roundOne, 1) == 9, "round 1 record must stay");
+        require(stake.govPower(TOKEN, roundTwo, 1) == 100, "round 2 record must stay");
     }
 
     function testStakeStandInRejectsFutureRounds() external {
         uint256 currentRound = phase.currentPhase();
         vm.expectRevert(abi.encodeWithSelector(IStakeErrors.RoundNotStarted.selector, currentRound + 1, currentRound));
-        stake.govVotes(TOKEN, currentRound + 1, 1);
+        stake.govPower(TOKEN, currentRound + 1, 1);
 
         vm.expectRevert(abi.encodeWithSelector(IStakeErrors.RoundNotStarted.selector, currentRound + 1, currentRound));
-        stake.totalGovVotes(TOKEN, currentRound + 1);
+        stake.totalGovPower(TOKEN, currentRound + 1);
     }
 
     // ============ Proposal Creation Tests ============
@@ -334,7 +334,7 @@ contract SubmitTest {
         require(keccak256(target.lastSubmitData()) == keccak256(hex"04"), "first submission data");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         vm.prank(ALICE);
         submit.submit(TOKEN, 2, proposalId, hex"050607");
         require(target.lastSubmittedRound() == 2, "wrong later submission round");
@@ -369,8 +369,8 @@ contract SubmitTest {
 
     function testGasBurningTargetRevertsTheWholeCallAndLeavesNoState() external {
         GasBurningTarget target = new GasBurningTarget();
-        stake.setGovVotes(TOKEN, 2, 100);
-        stake.setGovVotes(TOKEN, 3, 100);
+        stake.setGovPower(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 3, 100);
 
         // Control: the same target address without a callback must succeed under the same budget.
         ProposalBody memory controlBody = ProposalBody({
@@ -405,7 +405,7 @@ contract SubmitTest {
 
     function testTargetCannotReenterSubmitForTheSameMemberInTheRound() external {
         // Round 1: member 2 (ALICE) creates the proposal the re-entry will target.
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         ProposalBody memory seedBody = ProposalBody({
             title: "Seed",
             details: "Created in round 1 by another member",
@@ -504,8 +504,8 @@ contract SubmitTest {
         require(!ok && keccak256(data) == keccak256(expected), "should reject non-owner");
     }
 
-    function testSubmitNewProposalRejectsInsufficientVotes() external {
-        stake.setGovVotes(TOKEN, 1, 9);
+    function testSubmitNewProposalRejectsInsufficientGovPower() external {
+        stake.setGovPower(TOKEN, 1, 9);
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
@@ -514,11 +514,11 @@ contract SubmitTest {
             creationData: ""
         });
         bytes memory expected =
-            abi.encodeWithSelector(ISubmitErrors.InsufficientSubmitPower.selector, TOKEN, 1, 9, 10);
+            abi.encodeWithSelector(ISubmitErrors.InsufficientGovPower.selector, TOKEN, 1, 10, 9);
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
         );
-        require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient votes");
+        require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient governance power");
     }
 
     function testSubmitNewProposalChecksAuthBeforeParameters() external {
@@ -537,7 +537,7 @@ contract SubmitTest {
     }
 
     function testSubmitNewProposalChecksParametersBeforeThreshold() external {
-        stake.setGovVotes(TOKEN, 1, 9);
+        stake.setGovPower(TOKEN, 1, 9);
         ProposalBody memory body = ProposalBody({
             title: "",
             details: "",
@@ -571,7 +571,7 @@ contract SubmitTest {
         submit.submitNewProposal(TOKEN, 1, body, "");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 1, 9);
+        stake.setGovPower(TOKEN, 1, 9);
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, uint256(999));
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submit, (TOKEN, 1, 999, ""))
@@ -591,7 +591,7 @@ contract SubmitTest {
         require(!submit.isSubmitted(TOKEN, 1, 0) && submit.submitterIdByProposalId(TOKEN, 1, 0) == 0, "zero sentinel");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         body.title = "second";
         require(submit.submitNewProposal(TOKEN, 2, body, "") == 2, "next id");
@@ -634,7 +634,7 @@ contract SubmitTest {
         require(stored == address(target) && mode == TargetMode.Callback, "callback target");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         ProposalBody memory noCallback =
             ProposalBody("second", "", address(0xE1E1), TargetMode.NoCallback, "");
@@ -702,7 +702,7 @@ contract SubmitTest {
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 3, 100);
+        stake.setGovPower(TOKEN, 3, 100);
         memberNFT.setOwner(3, address(this));
         vm.recordLogs();
         submit.submit(TOKEN, 3, proposalId, "");
@@ -742,7 +742,7 @@ contract SubmitTest {
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
 
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         bytes memory expected =
             abi.encodeWithSelector(ISubmitErrors.ProposalAlreadySubmitted.selector, TOKEN, 1, proposalId);
@@ -765,7 +765,7 @@ contract SubmitTest {
 
         // Create proposal 2 with member 2 (creates but doesn't submit yet)
         body.title = "Second";
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
 
         // We can't use submitNewProposal here because it auto-submits
@@ -804,7 +804,7 @@ contract SubmitTest {
         require(!ok && keccak256(data) == keccak256(expected), "should reject non-owner");
     }
 
-    function testSubmitRejectsInsufficientVotes() external {
+    function testSubmitRejectsInsufficientGovPower() external {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
@@ -815,20 +815,20 @@ contract SubmitTest {
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 1, 9);
+        stake.setGovPower(TOKEN, 1, 9);
         bytes memory expected =
-            abi.encodeWithSelector(ISubmitErrors.InsufficientSubmitPower.selector, TOKEN, 1, 9, 10);
+            abi.encodeWithSelector(ISubmitErrors.InsufficientGovPower.selector, TOKEN, 1, 10, 9);
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submit, (TOKEN, 1, proposalId, ""))
         );
-        require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient votes");
+        require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient governance power");
     }
 
-    function testSubmitRejectsWhenCommunityHasNoGovVotes() external {
-        stake.setGlobalGovVotes(TOKEN, 0);
+    function testSubmitRejectsWhenCommunityHasZeroTotalGovPower() external {
+        stake.setTotalGovPower(TOKEN, 0);
         ProposalBody memory body = ProposalBody("Test", "Details", address(0x1), TargetMode.NoCallback, "");
 
-        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NoGovVotes.selector, TOKEN);
+        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroTotalGovPower.selector, TOKEN);
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
         );
@@ -890,7 +890,7 @@ contract SubmitTest {
         vm.roll(200);
         submit.submitNewProposal(TOKEN, 1, body, "");
 
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         vm.roll(300);
         submit.submitNewProposal(TOKEN, 2, body, "");
@@ -916,7 +916,7 @@ contract SubmitTest {
 
         uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "");
 
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         uint256 p2 = submit.submitNewProposal(TOKEN, 2, body, "");
 
@@ -932,8 +932,8 @@ contract SubmitTest {
     function testProposalAndSubmitPaginationByTarget() external {
         MockTarget targetA = new MockTarget();
         address targetB = address(0xBEEF01);
-        stake.setGovVotes(TOKEN, 2, 100);
-        stake.setGovVotes(TOKEN, 3, 100);
+        stake.setGovPower(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 3, 100);
         ProposalBody memory bodyA = ProposalBody({
             title: "Target A callback",
             details: "",
@@ -1029,13 +1029,13 @@ contract SubmitTest {
             creationData: ""
         });
 
-        stake.setGlobalGovVotes(TOKEN, 1000);
-        stake.setGovVotes(TOKEN, 1, 100);
+        stake.setTotalGovPower(TOKEN, 1000);
+        stake.setGovPower(TOKEN, 1, 100);
         uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "");
 
         vm.roll(200);
-        stake.setGlobalGovVotes(TOKEN2, 1000);
-        stake.setGovVotes(TOKEN2, 1, 100);
+        stake.setTotalGovPower(TOKEN2, 1000);
+        stake.setGovPower(TOKEN2, 1, 100);
         body.title = "Token2 Proposal";
         uint256 p2 = submit.submitNewProposal(TOKEN2, 1, body, "");
 
@@ -1058,7 +1058,7 @@ contract SubmitTest {
         vm.warp(1505);
         require(submit.currentRound() == 2, "round before sync");
 
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         submit.submit(TOKEN, 2, id, "");
         require(submit.currentRound() == 2 && phase.currentPhase() == 2, "current round unchanged");
@@ -1145,7 +1145,7 @@ contract SubmitTest {
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
 
         vm.roll(200);
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         submit.submit(TOKEN, 2, proposalId, "");
 
@@ -1236,13 +1236,13 @@ contract SubmitTest {
         vm.pauseGasMetering();
         for (uint256 memberId = 1; memberId <= 1000; memberId++) {
             memberNFT.setOwner(memberId, address(this));
-            stake.setGovVotes(TOKEN, memberId, 100);
+            stake.setGovPower(TOKEN, memberId, 100);
             submit.submitNewProposal(TOKEN, memberId, body, "");
         }
         vm.resumeGasMetering();
 
         memberNFT.setOwner(1001, address(this));
-        stake.setGovVotes(TOKEN, 1001, 100);
+        stake.setGovPower(TOKEN, 1001, 100);
         require(submit.canSubmit(TOKEN, 1001), "vote threshold still met");
         vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 1000));
         submit.submitNewProposal(TOKEN, 1001, body, "");
@@ -1258,8 +1258,8 @@ contract SubmitTest {
         require(submit.proposalIdBySubmitterId(TOKEN, 2, 1001) == 0, "failed submission consumed no member slot");
         require(!submit.isSubmitted(TOKEN, 2, oldProposalId), "old proposal not submitted");
 
-        stake.setGlobalGovVotes(TOKEN2, 1000);
-        stake.setGovVotes(TOKEN2, 1001, 100);
+        stake.setTotalGovPower(TOKEN2, 1000);
+        stake.setGovPower(TOKEN2, 1001, 100);
         require(submit.submitNewProposal(TOKEN2, 1001, body, "") == 1, "other token independent");
 
         vm.roll(300);
@@ -1270,36 +1270,36 @@ contract SubmitTest {
 
     function testThresholdBoundaries() external {
         // Test exact threshold
-        stake.setGovVotes(TOKEN, 1, 10);
-        stake.setGlobalGovVotes(TOKEN, 1000);
+        stake.setGovPower(TOKEN, 1, 10);
+        stake.setTotalGovPower(TOKEN, 1000);
         require(submit.canSubmit(TOKEN, 1), "should submit at exact threshold");
 
         // Test just below threshold
-        stake.setGovVotes(TOKEN, 1, 9);
+        stake.setGovPower(TOKEN, 1, 9);
         require(!submit.canSubmit(TOKEN, 1), "should not submit below threshold");
 
         // Test just above threshold
-        stake.setGovVotes(TOKEN, 1, 11);
+        stake.setGovPower(TOKEN, 1, 11);
         require(submit.canSubmit(TOKEN, 1), "should submit above threshold");
     }
 
     function testMaximumThreshold() external {
         Submit newSubmit = new Submit(address(phase), address(stake), address(memberNFT), 1000);
-        stake.setGovVotes(TOKEN, 1, 1000);
-        stake.setGlobalGovVotes(TOKEN, 1000);
+        stake.setGovPower(TOKEN, 1, 1000);
+        stake.setTotalGovPower(TOKEN, 1000);
         require(newSubmit.canSubmit(TOKEN, 1), "should submit at max threshold");
     }
 
     function testMinimumThreshold() external {
         Submit newSubmit = new Submit(address(phase), address(stake), address(memberNFT), 1);
-        stake.setGovVotes(TOKEN, 1, 1);
-        stake.setGlobalGovVotes(TOKEN, 1000);
+        stake.setGovPower(TOKEN, 1, 1);
+        stake.setTotalGovPower(TOKEN, 1000);
         require(newSubmit.canSubmit(TOKEN, 1), "should submit at min threshold");
     }
 
     function testLargeVoteNumbers() external {
-        stake.setGovVotes(TOKEN, 1, type(uint256).max / 1000);
-        stake.setGlobalGovVotes(TOKEN, type(uint256).max / 1000);
+        stake.setGovPower(TOKEN, 1, type(uint256).max / 1000);
+        stake.setTotalGovPower(TOKEN, type(uint256).max / 1000);
         require(submit.canSubmit(TOKEN, 1), "should handle large numbers");
     }
 
@@ -1343,7 +1343,7 @@ contract SubmitTest {
         });
 
         // A prior proposal keeps `proposalId` and `authorId` from collapsing onto the same value.
-        stake.setGovVotes(TOKEN, 2, 100);
+        stake.setGovPower(TOKEN, 2, 100);
         vm.prank(ALICE);
         submit.submitNewProposal(TOKEN, 2, body, "");
         vm.recordLogs();

@@ -3,7 +3,7 @@ pragma solidity =0.8.37;
 
 interface IVoteErrors {
     error NotMemberOwner(uint256 memberId);
-    error NoVotingPower(
+    error ZeroGovPower(
         address tokenAddress,
         uint256 memberId
     );

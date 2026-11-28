@@ -41,12 +41,12 @@ contract MockStake {
 
     address public PHASE_ADDRESS;
 
-    mapping(address => mapping(uint256 => uint256)) private _defaultValidVotes; // token => member => votes
-    mapping(address => uint256) private _defaultGlobalVotes; // token => votes
-    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) private _validVotesByRound; // token => round => member => votes
-    mapping(address => mapping(uint256 => uint256)) private _globalVotesByRound; // token => round => votes
-    mapping(address => mapping(uint256 => mapping(uint256 => bool))) private _validVoteRecorded; // token => round => member
-    mapping(address => mapping(uint256 => bool)) private _globalVoteRecorded; // token => round
+    mapping(address => mapping(uint256 => uint256)) private _defaultGovPower; // token => member => govPowerAmount
+    mapping(address => uint256) private _defaultTotalGovPower; // token => govPowerAmount
+    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) private _govPowerByRound; // token => round => member => govPowerAmount
+    mapping(address => mapping(uint256 => uint256)) private _totalGovPowerByRound; // token => round => govPowerAmount
+    mapping(address => mapping(uint256 => mapping(uint256 => bool))) private _govPowerRecorded; // token => round => member
+    mapping(address => mapping(uint256 => bool)) private _totalGovPowerRecorded; // token => round
     mapping(address => mapping(uint256 => mapping(uint256 => uint256))) private _boost;
 
     bool public boostReadDisabled;
@@ -61,48 +61,48 @@ contract MockStake {
         boostReadDisabled = disabled;
     }
 
-    function setGovVotes(address tokenAddress, uint256 memberId, uint256 votes) external {
-        _defaultValidVotes[tokenAddress][memberId] = votes;
+    function setGovPower(address tokenAddress, uint256 memberId, uint256 govPowerAmount) external {
+        _defaultGovPower[tokenAddress][memberId] = govPowerAmount;
     }
 
-    function setGlobalGovVotes(address tokenAddress, uint256 votes) external {
-        _defaultGlobalVotes[tokenAddress] = votes;
+    function setTotalGovPower(address tokenAddress, uint256 govPowerAmount) external {
+        _defaultTotalGovPower[tokenAddress] = govPowerAmount;
     }
 
-    function setGovVotesAtRound(address tokenAddress, uint256 round, uint256 memberId, uint256 votes)
+    function setGovPowerAtRound(address tokenAddress, uint256 round, uint256 memberId, uint256 govPowerAmount)
         external
     {
-        _validVotesByRound[tokenAddress][round][memberId] = votes;
-        _validVoteRecorded[tokenAddress][round][memberId] = true;
+        _govPowerByRound[tokenAddress][round][memberId] = govPowerAmount;
+        _govPowerRecorded[tokenAddress][round][memberId] = true;
     }
 
-    function setGlobalGovVotesAtRound(address tokenAddress, uint256 round, uint256 votes) external {
-        _globalVotesByRound[tokenAddress][round] = votes;
-        _globalVoteRecorded[tokenAddress][round] = true;
+    function setTotalGovPowerAtRound(address tokenAddress, uint256 round, uint256 govPowerAmount) external {
+        _totalGovPowerByRound[tokenAddress][round] = govPowerAmount;
+        _totalGovPowerRecorded[tokenAddress][round] = true;
     }
 
     function setBoost(address tokenAddress, uint256 round, uint256 memberId, uint256 boostShares) external {
         _boost[tokenAddress][round][memberId] = boostShares;
     }
 
-    function govVotes(address tokenAddress, uint256 round, uint256 memberId)
+    function govPower(address tokenAddress, uint256 round, uint256 memberId)
         external
         view
         returns (uint256)
     {
         _checkRoundStarted(round);
-        if (_validVoteRecorded[tokenAddress][round][memberId]) {
-            return _validVotesByRound[tokenAddress][round][memberId];
+        if (_govPowerRecorded[tokenAddress][round][memberId]) {
+            return _govPowerByRound[tokenAddress][round][memberId];
         }
-        return _defaultValidVotes[tokenAddress][memberId];
+        return _defaultGovPower[tokenAddress][memberId];
     }
 
-    function totalGovVotes(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalGovPower(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        if (_globalVoteRecorded[tokenAddress][round]) {
-            return _globalVotesByRound[tokenAddress][round];
+        if (_totalGovPowerRecorded[tokenAddress][round]) {
+            return _totalGovPowerByRound[tokenAddress][round];
         }
-        return _defaultGlobalVotes[tokenAddress];
+        return _defaultTotalGovPower[tokenAddress];
     }
 
     function validBoostShares(address tokenAddress, uint256 round, uint256 memberId)
@@ -256,7 +256,7 @@ contract MockTarget is IProposalTarget {
 
         if (_mutateCapOnce) {
             _mutateCapOnce = false;
-            _mutatedStake.setGovVotes(_mutationTokenAddress, _mutationMemberId, _mutationValue);
+            _mutatedStake.setGovPower(_mutationTokenAddress, _mutationMemberId, _mutationValue);
         }
         if (_mutateBoostOnce) {
             _mutateBoostOnce = false;
@@ -416,13 +416,13 @@ contract VoteTest {
         vm.prank(ALICE);
         (_outsiderMemberId,) = memberNFT.mint("outsider");
 
-        stake.setGlobalGovVotes(TOKEN, 1000);
-        stake.setGlobalGovVotes(TOKEN2, 1000);
+        stake.setTotalGovPower(TOKEN, 1000);
+        stake.setTotalGovPower(TOKEN2, 1000);
         for (uint256 i = 0; i < _memberIds.length; i++) {
-            stake.setGovVotes(TOKEN, _memberIds[i], DEFAULT_CAP);
-            stake.setGovVotes(TOKEN2, _memberIds[i], DEFAULT_CAP);
+            stake.setGovPower(TOKEN, _memberIds[i], DEFAULT_CAP);
+            stake.setGovPower(TOKEN2, _memberIds[i], DEFAULT_CAP);
         }
-        stake.setGovVotes(TOKEN, _outsiderMemberId, DEFAULT_CAP);
+        stake.setGovPower(TOKEN, _outsiderMemberId, DEFAULT_CAP);
     }
 
     // ============ Helpers ============
@@ -637,16 +637,16 @@ contract VoteTest {
         uint256 memberId = _memberIds[0];
         require(vote.maxVoteAmount(TOKEN, memberId) == DEFAULT_CAP, "cap passthrough");
 
-        stake.setGovVotes(TOKEN, memberId, 0);
+        stake.setGovPower(TOKEN, memberId, 0);
         require(vote.maxVoteAmount(TOKEN, memberId) == 0, "zero cap passthrough");
 
-        stake.setGovVotes(TOKEN, memberId, 1);
+        stake.setGovPower(TOKEN, memberId, 1);
         require(vote.maxVoteAmount(TOKEN, memberId) == 1, "unit cap passthrough");
     }
 
     function testMaxVotesPassesThroughExtremes() external {
         uint256 memberId = _memberIds[0];
-        stake.setGovVotes(TOKEN, memberId, type(uint256).max);
+        stake.setGovPower(TOKEN, memberId, type(uint256).max);
         require(vote.maxVoteAmount(TOKEN, memberId) == type(uint256).max, "max cap passthrough");
     }
 
@@ -734,28 +734,28 @@ contract VoteTest {
         uint256 roundOne = phase.currentPhase();
         require(roundOne == 1, "fixture starts in round 1");
 
-        stake.setGovVotesAtRound(TOKEN, roundOne, memberId, 500);
+        stake.setGovPowerAtRound(TOKEN, roundOne, memberId, 500);
         _advanceRounds(1);
         uint256 roundTwo = phase.currentPhase();
         require(roundTwo == roundOne + 1, "phase advanced");
 
         uint256 proposalId = _proposeNoCallback(TOKEN);
-        stake.setGovVotesAtRound(TOKEN, roundTwo, memberId, 0);
+        stake.setGovPowerAtRound(TOKEN, roundTwo, memberId, 0);
         _expectRevertAs(
             memberId,
             abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
-            abi.encodeWithSelector(IVoteErrors.NoVotingPower.selector, TOKEN, memberId),
+            abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, TOKEN, memberId),
             "round 1 allowance must not carry into round 2"
         );
 
-        stake.setGovVotesAtRound(TOKEN, roundOne, memberId, 0);
-        stake.setGovVotesAtRound(TOKEN, roundTwo, memberId, 500);
+        stake.setGovPowerAtRound(TOKEN, roundOne, memberId, 0);
+        stake.setGovPowerAtRound(TOKEN, roundTwo, memberId, 500);
         _voteWithoutData(TOKEN, memberId, _singleton(proposalId), _singleton(1));
         require(vote.voteAmountByMemberId(TOKEN, roundTwo, memberId) == 1, "round 2 vote recorded");
         require(vote.voteAmountByMemberId(TOKEN, roundOne, memberId) == 0, "round 1 stays untouched");
 
-        require(stake.govVotes(TOKEN, roundOne, memberId) == 0, "round 1 record must stay");
-        require(stake.govVotes(TOKEN, roundTwo, memberId) == 500, "round 2 record must stay");
+        require(stake.govPower(TOKEN, roundOne, memberId) == 0, "round 1 record must stay");
+        require(stake.govPower(TOKEN, roundTwo, memberId) == 500, "round 2 record must stay");
     }
 
     function testStakeStandInRejectsFutureRounds() external {
@@ -765,13 +765,13 @@ contract VoteTest {
 
         _expectRevertOn(
             address(stake),
-            abi.encodeCall(stake.govVotes, (TOKEN, currentRound + 1, _memberIds[0])),
+            abi.encodeCall(stake.govPower, (TOKEN, currentRound + 1, _memberIds[0])),
             expected,
             "future round votes"
         );
         _expectRevertOn(
             address(stake),
-            abi.encodeCall(stake.totalGovVotes, (TOKEN, currentRound + 1)),
+            abi.encodeCall(stake.totalGovPower, (TOKEN, currentRound + 1)),
             expected,
             "future round total"
         );
@@ -781,7 +781,7 @@ contract VoteTest {
         uint256 memberId = _memberIds[0];
         uint256 proposalId = _proposeNoCallback(TOKEN);
         // Both the owner check and the cap check would fail; ownership is reported.
-        stake.setGovVotes(TOKEN, memberId, 0);
+        stake.setGovPower(TOKEN, memberId, 0);
         bytes memory expected = abi.encodeWithSelector(IVoteErrors.NotMemberOwner.selector, memberId);
 
         vm.prank(ALICE);
@@ -796,7 +796,7 @@ contract VoteTest {
     function testLengthsAreCheckedBeforeEligibility() external {
         uint256 memberId = _memberIds[0];
         uint256 proposalId = _proposeNoCallback(TOKEN);
-        stake.setGovVotes(TOKEN, memberId, 0);
+        stake.setGovPower(TOKEN, memberId, 0);
 
         // Shape errors surface before the voting-power lookup.
         _expectRevertAs(
@@ -816,7 +816,7 @@ contract VoteTest {
         _expectRevertAs(
             memberId,
             abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
-            abi.encodeWithSelector(IVoteErrors.NoVotingPower.selector, TOKEN, memberId),
+            abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, TOKEN, memberId),
             "eligibility after shape"
         );
     }
@@ -1062,6 +1062,28 @@ contract VoteTest {
         require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == DEFAULT_CAP, "exactly the cap is allowed");
     }
 
+    function testMoreGovPowerRaisesTheRoundLimitWithoutChangingVotesCast() external {
+        uint256 memberId = _memberIds[0];
+        uint256[] memory ids = _proposeBatch(TOKEN, 2);
+        _voteWithoutData(TOKEN, memberId, _singleton(ids[0]), _singleton(70));
+
+        stake.setGovPower(TOKEN, memberId, 120);
+        require(vote.maxVoteAmount(TOKEN, memberId) == 120, "the limit follows current governance power");
+        require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 70, "votes already cast keep their value");
+        require(vote.totalVoteAmount(TOKEN, 1) == 70, "the round total only counts votes cast");
+
+        _expectRevertAs(
+            memberId,
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[1]), _singleton(51), new bytes[](0))),
+            abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, 121, 120),
+            "votes already cast still count against the higher limit"
+        );
+        _voteWithoutData(TOKEN, memberId, _singleton(ids[1]), _singleton(50));
+        require(vote.voteAmountByProposalId(TOKEN, 1, ids[0]) == 70, "first proposal kept its original votes");
+        require(vote.voteAmountByProposalId(TOKEN, 1, ids[1]) == 50, "second proposal received the remaining votes");
+        require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 120, "both votes count toward the new limit");
+    }
+
     /// @dev The allowance is evaluated on the running batch total: what an earlier entry in the same
     ///      call consumed counts against a later entry.
     function testBatchAllowanceIsCumulativeInsideTheBatch() external {
@@ -1127,7 +1149,7 @@ contract VoteTest {
 
         require(target.votedCalls() == 1, "the callback proposal fired once");
         // The mutation must really have landed, otherwise the batch would pass for the wrong reason.
-        require(stake.govVotes(TOKEN, 1, memberId) == 0, "the cap was lowered during the batch");
+        require(stake.govPower(TOKEN, 1, memberId) == 0, "the cap was lowered during the batch");
         require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 100, "the cap captured up front governs the batch");
     }
 
@@ -1578,7 +1600,7 @@ contract VoteTest {
         vm.prank(ALICE);
         memberNFT.transferFrom(ALICE, address(reentering), memberId);
         reentering.configure(memberId);
-        stake.setGovVotes(TOKEN, memberId, DEFAULT_CAP);
+        stake.setGovPower(TOKEN, memberId, DEFAULT_CAP);
 
         uint256 proposalId = _proposeCallback(TOKEN, address(reentering));
         reentering.voteOnce(proposalId, DEFAULT_CAP);
@@ -2035,7 +2057,7 @@ contract VoteTest {
         uint256 amount = 1 + (uint256(amountSeed) % cap);
 
         uint256 memberId = _memberIds[0];
-        stake.setGovVotes(TOKEN, memberId, cap);
+        stake.setGovPower(TOKEN, memberId, cap);
         uint256[] memory ids = _proposeBatch(TOKEN, 1);
 
         _voteWithoutData(TOKEN, memberId, ids, _singleton(amount));
@@ -2050,7 +2072,7 @@ contract VoteTest {
         uint256 amount = cap + 1 + (uint256(extraSeed) % 1e24);
 
         uint256 memberId = _memberIds[0];
-        stake.setGovVotes(TOKEN, memberId, cap);
+        stake.setGovPower(TOKEN, memberId, cap);
         uint256[] memory ids = _proposeBatch(TOKEN, 1);
 
         bytes memory expected =
@@ -2069,7 +2091,7 @@ contract VoteTest {
         uint256 secondAmount = 1 + (uint256(secondSeed) % 1e20);
 
         uint256 memberId = _memberIds[0];
-        stake.setGovVotes(TOKEN, memberId, 1e24);
+        stake.setGovPower(TOKEN, memberId, 1e24);
         uint256[] memory ids = _proposeBatch(TOKEN, 2);
 
         uint256[] memory votes = _filled(2, firstAmount);
@@ -2204,7 +2226,7 @@ contract VoteStubTest {
 
         vm.prank(OWNER);
         (_memberId,) = memberNFT.mint("voter");
-        stake.setGovVotes(TOKEN, _memberId, type(uint256).max);
+        stake.setGovPower(TOKEN, _memberId, type(uint256).max);
 
         for (uint256 proposalId = 1; proposalId <= MAX_PROPOSAL_ID; proposalId++) {
             submitStub.setSubmitted(TOKEN, 1, proposalId, true);

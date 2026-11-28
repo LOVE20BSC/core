@@ -296,7 +296,7 @@ contract StakeTest {
         uint256 tokenAmount,
         uint256 parentAmount,
         uint256 promisedPhases
-    ) internal returns (uint256 govVotesAdded, uint256 liquiditySharesAdded) {
+    ) internal returns (uint256 govPowerAdded, uint256 liquiditySharesAdded) {
         vm().prank(owner);
         childToken.approve(address(stake), tokenAmount);
         vm().prank(owner);
@@ -313,12 +313,12 @@ contract StakeTest {
         );
     }
 
-    function _govVotes(address tokenAddress, uint256 memberId) internal view returns (uint256) {
-        return stake.govVotes(tokenAddress, phase.currentPhase(), memberId);
+    function _govPower(address tokenAddress, uint256 memberId) internal view returns (uint256) {
+        return stake.govPower(tokenAddress, phase.currentPhase(), memberId);
     }
 
-    function _totalGovVotes(address tokenAddress) internal view returns (uint256) {
-        return stake.totalGovVotes(tokenAddress, phase.currentPhase());
+    function _totalGovPower(address tokenAddress) internal view returns (uint256) {
+        return stake.totalGovPower(tokenAddress, phase.currentPhase());
     }
 
     struct StakeWithdrawnEventData {
@@ -343,11 +343,11 @@ contract StakeTest {
         uint256 parentTokenAmount;
         uint256 promisedWaitingPhases;
         uint256 prevPromisedWaitingPhases;
-        uint256 govVotesAdded;
+        uint256 govPowerAdded;
         uint256 liquiditySharesAdded;
         uint256 liquidityShares;
         uint256 totalLiquidityShares;
-        uint256 totalGovVotes;
+        uint256 totalGovPower;
         uint256 totalWithdrawableLp;
     }
 
@@ -365,12 +365,12 @@ contract StakeTest {
         uint256 boostAmount;
         uint256 promisedWaitingPhases;
         uint256 prevPromisedWaitingPhases;
-        uint256 govVotesAdded;
-        uint256 govVotes;
+        uint256 govPowerAdded;
+        uint256 govPower;
         uint256 boostShares;
         uint256 totalBoostShares;
         uint256 totalValidBoostShares;
-        uint256 totalGovVotes;
+        uint256 totalGovPower;
     }
 
     function _decodeBoostStaked(bytes memory data) internal pure returns (BoostStakedEventData memory eventData) {
@@ -472,8 +472,8 @@ contract StakeTest {
         vm().prank(owner1);
         uint256 added = stake.increasePromisedWaitingPhases(address(childToken), memberId1, 20);
         require(added == shares * 10, "governance weight updated without a deposit");
-        require(stake.govVotes(address(childToken), 1, memberId1) == shares * 10, "past round unchanged");
-        require(stake.govVotes(address(childToken), 2, memberId1) == shares * 20, "current round increased");
+        require(stake.govPower(address(childToken), 1, memberId1) == shares * 10, "past round unchanged");
+        require(stake.govPower(address(childToken), 2, memberId1) == shares * 20, "current round increased");
         vm().prank(owner1);
         vm().expectRevert(abi.encodeWithSelector(IStakeErrors.PromisedWaitingPhasesDecreased.selector, 10, 20));
         stake.increasePromisedWaitingPhases(address(childToken), memberId1, 10);
@@ -533,10 +533,10 @@ contract StakeTest {
     // ============ Stake Liquidity Tests ============
 
     function testStakeLiquidityBasic() external {
-        (uint256 govVotesAdded, uint256 liquiditySharesAdded) =
+        (uint256 govPowerAdded, uint256 liquiditySharesAdded) =
             stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
-        require(govVotesAdded > 0, "Gov votes should be added");
+        require(govPowerAdded > 0, "Governance power should be added");
         require(liquiditySharesAdded > 0, "Liquidity shares should be added");
 
         (uint256 shares, , uint256 promisedPhases, , , ,) =
@@ -636,19 +636,19 @@ contract StakeTest {
         (uint256 shares1, , uint256 phases1, , , ,) = stake.memberStake(address(childToken), memberId1);
         require(phases1 == 5, "Should have 5 promised phases");
 
-        uint256 govVotes1 = _govVotes(address(childToken), memberId1);
-        require(govVotes1 == shares1 * 5, "Gov votes should match shares * phases");
+        uint256 govPower1 = _govPower(address(childToken), memberId1);
+        require(govPower1 == shares1 * 5, "Governance power should match shares * phases");
 
         // Stake again with 10 phases (increase)
-        (uint256 govVotesAdded, uint256 sharesAdded) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
+        (uint256 govPowerAdded, uint256 sharesAdded) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         (uint256 shares2, , uint256 phases2, , , ,) = stake.memberStake(address(childToken), memberId1);
         require(phases2 == 10, "Should have updated to 10 promised phases");
         require(shares2 == shares1 + sharesAdded, "Shares should accumulate");
 
-        uint256 govVotes2 = _govVotes(address(childToken), memberId1);
-        require(govVotes2 == shares2 * 10, "Gov votes should reflect new phases");
-        require(govVotesAdded == shares2 * 10 - shares1 * 5, "Gov votes added should be correct");
+        uint256 govPower2 = _govPower(address(childToken), memberId1);
+        require(govPower2 == shares2 * 10, "Governance power should reflect new phases");
+        require(govPowerAdded == shares2 * 10 - shares1 * 5, "Governance power added should be correct");
     }
 
     function testStakeLiquidityRevertsWhenDecreasingPromisedPhases() external {
@@ -683,9 +683,9 @@ contract StakeTest {
         childToken.approve(address(stake), boostAmount);
 
         vm().prank(owner1);
-        uint256 govVotesAdded = stake.stakeBoost(address(childToken), boostAmount, 10, memberId1, type(uint256).max);
+        uint256 govPowerAdded = stake.stakeBoost(address(childToken), boostAmount, 10, memberId1, type(uint256).max);
 
-        require(govVotesAdded == 0, "No gov votes added when phases don't increase");
+        require(govPowerAdded == 0, "No governance power added when phases don't increase");
 
         (uint256 shares, uint256 boostShares, , , , ,) = stake.memberStake(address(childToken), memberId1);
         require(boostShares == boostAmount, "Boost shares should match amount");
@@ -706,23 +706,23 @@ contract StakeTest {
         );
     }
 
-    function testStakeBoostIncreasesGovVotes() external {
+    function testStakeBoostIncreasesGovPower() external {
         // First stake with 5 phases
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 5);
 
         (uint256 shares, , , , , ,) = stake.memberStake(address(childToken), memberId1);
-        uint256 govVotesBefore = _govVotes(address(childToken), memberId1);
+        uint256 govPowerBefore = _govPower(address(childToken), memberId1);
 
         // Boost with increased phases
         vm().prank(owner1);
         childToken.approve(address(stake), 500e18);
 
         vm().prank(owner1);
-        uint256 govVotesAdded = stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
+        uint256 govPowerAdded = stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
 
-        uint256 govVotesAfter = _govVotes(address(childToken), memberId1);
-        require(govVotesAdded == shares * 5, "Should add gov votes for phase increase");
-        require(govVotesAfter == govVotesBefore + govVotesAdded, "Gov votes should increase");
+        uint256 govPowerAfter = _govPower(address(childToken), memberId1);
+        require(govPowerAdded == shares * 5, "Should add governance power for phase increase");
+        require(govPowerAfter == govPowerBefore + govPowerAdded, "Governance power should increase");
     }
 
     // ============ Unstake Tests ============
@@ -739,8 +739,8 @@ contract StakeTest {
         (, , , uint256 unlockAfter, , ,) = stake.memberStake(address(childToken), memberId1);
         require(unlockAfter == 1, "Should mark unlock at current phase");
 
-        uint256 govVotes = _govVotes(address(childToken), memberId1);
-        require(govVotes == 0, "Gov votes should be zero after unstake");
+        uint256 govPower = _govPower(address(childToken), memberId1);
+        require(govPower == 0, "Governance power should be zero after unstake");
     }
 
     function testUnstakeRevertsIfAlreadyRequested() external {
@@ -763,13 +763,13 @@ contract StakeTest {
 
         vm().prank(owner1);
         vm().expectRevert(
-            abi.encodeWithSelector(IStakeErrors.StakeRightsUsed.selector, address(childToken), 1, memberId1)
+            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
         );
         stake.unstake(address(childToken), memberId1);
 
         (, , , uint256 unlockPhase, , ,) = stake.memberStake(address(childToken), memberId1);
         require(unlockPhase == 0, "Unlock must not be recorded");
-        require(_govVotes(address(childToken), memberId1) > 0, "Vote weight must stay live");
+        require(_govPower(address(childToken), memberId1) > 0, "Governance power must stay live");
     }
 
     function testUnstakeRevertsIfMemberSubmittedInCurrentRound() external {
@@ -781,13 +781,13 @@ contract StakeTest {
             _revertedWith(
                 owner1,
                 abi.encodeWithSelector(Stake.unstake.selector, address(childToken), memberId1),
-                abi.encodeWithSelector(IStakeErrors.StakeRightsUsed.selector, address(childToken), 1, memberId1)
+                abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
             ),
             "Should revert when the member submitted in the current round"
         );
     }
 
-    function testUnstakeSucceedsWhenStakeRightsWereUsedInAPreviousRound() external {
+    function testUnstakeSucceedsWhenGovPowerWasUsedInAPreviousRound() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         vote.setVoteAmount(address(childToken), 1, memberId1, 100);
@@ -1096,7 +1096,7 @@ contract StakeTest {
 
         vm().prank(owner1);
         vm().expectRevert(
-            abi.encodeWithSelector(IStakeErrors.StakeRightsUsed.selector, address(childToken), 1, memberId1)
+            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
         );
         stake.mergeStake(address(childToken), memberId1, memberId3);
     }
@@ -1129,6 +1129,7 @@ contract StakeTest {
         stakeAsOwner(owner1, memberId3, 500e18, 500e18, 10);
 
         (uint256 targetSharesBefore, , , , , ,) = stake.memberStake(address(childToken), memberId3);
+        uint256 govPowerAddedBefore = stake.totalGovPowerAdded(address(childToken), 1);
 
         // Merge should succeed
         phase.setPhase(20);
@@ -1141,6 +1142,14 @@ contract StakeTest {
         require(sourceSharesAfter == 0, "Source should be cleared");
         require(targetSharesAfter == targetSharesBefore + sourceShares, "Target should accumulate shares");
         require(targetPhases == 10, "Target should keep its phases");
+        require(
+            stake.totalGovPowerRemoved(address(childToken), 20) == sourceShares * 5,
+            "the source removal uses the source waiting period"
+        );
+        require(
+            stake.totalGovPowerAdded(address(childToken), 20) == govPowerAddedBefore + sourceShares * targetPhases,
+            "the target addition uses the target waiting period"
+        );
         require(stake.lastMajorStakeRound(address(childToken), memberId3) == 20, "major received liquidity resets the wait");
     }
 
@@ -1199,10 +1208,10 @@ contract StakeTest {
 
     function testSharesCalculationFirstDeposit() external {
         // First deposit should get shares equal to LP minted
-        (uint256 govVotes, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
+        (uint256 govPower, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         require(shares > 0, "Should mint shares");
-        require(govVotes == shares * 10, "Gov votes should be shares * phases");
+        require(govPower == shares * 10, "Governance power should be shares * phases");
 
         (, , uint256 withdrawableLp, , , , ,) = stake.totalStake(address(childToken));
         require(withdrawableLp > 0, "Should have withdrawable LP");
@@ -1365,7 +1374,7 @@ contract StakeTest {
 
         (uint256 otherShares, , , , , ,) = stake.memberStake(address(childToken), memberId2);
         require(otherShares == 0, "the caller's own memberId is untouched");
-        require(stake.govVotes(address(childToken), 1, memberId1) == shares * 10, "the votes belong to the target");
+        require(stake.govPower(address(childToken), 1, memberId1) == shares * 10, "the governance power belong to the target");
 
         Vm.Log[] memory logs = vm().getRecordedLogs();
         bytes32 topic = keccak256(
@@ -1545,8 +1554,8 @@ contract StakeTest {
         require(sharesBefore == 0 && boostBefore == 0 && phasesBefore == 0, "fresh record is all-zero");
 
         // A third party sets the period on that untouched record; nothing is rewritten.
-        (uint256 govVotesAdded, uint256 shares) = stakeAsOwner(owner2, memberId1, 1000e18, 1000e18, 7);
-        require(shares > 0 && govVotesAdded > 0, "the untouched record accepts the caller's period");
+        (uint256 govPowerAdded, uint256 shares) = stakeAsOwner(owner2, memberId1, 1000e18, 1000e18, 7);
+        require(shares > 0 && govPowerAdded > 0, "the untouched record accepts the caller's period");
         (, , uint256 phasesAfter, , , ,) = stake.memberStake(address(childToken), memberId1);
         require(phasesAfter == 7, "the period is the one the caller picked");
 
@@ -1621,22 +1630,22 @@ contract StakeTest {
         vm().recordLogs();
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 10e18, 7, memberId1, type(uint256).max);
-        (uint256 prevPhases, uint256 newPhases, uint256 votesAdded) = _lastBoostPhases();
+        (uint256 prevPhases, uint256 newPhases, uint256 powerAdded) = _lastBoostPhases();
         require(prevPhases == 5, "the old value is the one written before the call");
         require(newPhases == 7, "the new value is the raised one");
         require(prevPhases != newPhases, "the two fields must be tellable apart");
-        require(votesAdded > 0, "raising the period adds votes");
+        require(powerAdded > 0, "raising the period adds governance power");
 
         // A boost that keeps the waiting period reports the same value on both sides.
         vm().recordLogs();
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 10e18, 7, memberId1, type(uint256).max);
-        (prevPhases, newPhases, votesAdded) = _lastBoostPhases();
+        (prevPhases, newPhases, powerAdded) = _lastBoostPhases();
         require(prevPhases == 7 && newPhases == 7, "an unchanged period reports equal values");
-        require(votesAdded == 0, "no votes are added when the period does not move");
+        require(powerAdded == 0, "no governance power are added when the period does not move");
     }
 
-    function _lastBoostPhases() internal returns (uint256 prevPhases, uint256 newPhases, uint256 votesAdded) {
+    function _lastBoostPhases() internal returns (uint256 prevPhases, uint256 newPhases, uint256 powerAdded) {
         Vm.Log[] memory logs = vm().getRecordedLogs();
         bytes32 topic = keccak256(
             "BoostStaked(address,uint256,uint256,address,address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)"
@@ -1645,7 +1654,7 @@ contract StakeTest {
             if (logs[i - 1].emitter != address(stake) || logs[i - 1].topics.length == 0) continue;
             if (logs[i - 1].topics[0] != topic) continue;
             BoostStakedEventData memory eventData = _decodeBoostStaked(logs[i - 1].data);
-            return (eventData.prevPromisedWaitingPhases, eventData.promisedWaitingPhases, eventData.govVotesAdded);
+            return (eventData.prevPromisedWaitingPhases, eventData.promisedWaitingPhases, eventData.govPowerAdded);
         }
         revert("missing BoostStaked");
     }
@@ -1674,39 +1683,39 @@ contract StakeTest {
 
     }
 
-    function testGovVotesLedgerSplitsIntoAddedAndRemoved() external {
+    function testGovPowerLedgerSplitsIntoAddedAndRemoved() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
-        uint256 afterStake = _totalGovVotes(address(childToken));
+        uint256 afterStake = _totalGovPower(address(childToken));
 
-        // Raising the waiting phases raises the same member's votes, so the community total grows.
+        // Raising the waiting phases raises the same member's governance power, so the community total grows.
         vm().prank(owner1);
         childToken.approve(address(stake), 500e18);
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 500e18, 12, memberId1, type(uint256).max);
-        uint256 memberVoteAmount = _govVotes(address(childToken), memberId1);
-        require(memberVoteAmount > afterStake, "the boost raises the member's votes");
+        uint256 memberGovPower = _govPower(address(childToken), memberId1);
+        require(memberGovPower > afterStake, "the boost raises the member's governance power");
 
         // A second member keeps the community total from dropping to zero on the unlock below.
         stakeAsOwner(owner2, memberId2, 400e18, 400e18, 10);
-        uint256 peak = _totalGovVotes(address(childToken));
-        require(peak > memberVoteAmount, "two members hold more than one");
+        uint256 peak = _totalGovPower(address(childToken));
+        require(peak > memberGovPower, "two members hold more than one");
 
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
 
         uint256 round = phase.currentPhase();
-        require(stake.totalGovVotesAdded(address(childToken), round) == peak, "added equals the peak");
+        require(stake.totalGovPowerAdded(address(childToken), round) == peak, "added equals the peak");
         require(
-            stake.totalGovVotesRemoved(address(childToken), round) == memberVoteAmount,
+            stake.totalGovPowerRemoved(address(childToken), round) == memberGovPower,
             "removed equals what the unlocked member held"
         );
         require(
-            _totalGovVotes(address(childToken)) == peak - memberVoteAmount,
+            _totalGovPower(address(childToken)) == peak - memberGovPower,
             "total is added minus removed"
         );
-        require(_govVotes(address(childToken), memberId1) == 0, "the unlocked member holds no votes");
+        require(_govPower(address(childToken), memberId1) == 0, "the unlocked member holds no governance power");
         require(
-            _govVotes(address(childToken), memberId2) == peak - memberVoteAmount,
+            _govPower(address(childToken), memberId2) == peak - memberGovPower,
             "the remaining member holds the rest"
         );
     }
@@ -1736,31 +1745,31 @@ contract StakeTest {
         require(stake.validBoostShares(address(childToken), round, memberId2) == 100e18, "the other keeps its own");
     }
 
-    function testGovVotesHistoryKeepsPastRounds() external {
+    function testGovPowerHistoryKeepsPastRounds() external {
         (, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
-        uint256 roundOneVotes = shares * 10;
+        uint256 roundOneGovPower = shares * 10;
 
         phase.setPhase(2);
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
 
         require(
-            stake.govVotes(address(childToken), 1, memberId1) == roundOneVotes,
+            stake.govPower(address(childToken), 1, memberId1) == roundOneGovPower,
             "round 1 keeps the weight the member had"
         );
-        require(stake.govVotes(address(childToken), 2, memberId1) == 0, "round 2 records the unlock");
-        require(stake.totalGovVotes(address(childToken), 1) == roundOneVotes, "round 1 total is frozen");
-        require(stake.totalGovVotes(address(childToken), 2) == 0, "round 2 total follows the unlock");
+        require(stake.govPower(address(childToken), 2, memberId1) == 0, "round 2 records the unlock");
+        require(stake.totalGovPower(address(childToken), 1) == roundOneGovPower, "round 1 total is frozen");
+        require(stake.totalGovPower(address(childToken), 2) == 0, "round 2 total follows the unlock");
         require(
-            stake.totalGovVotesRemoved(address(childToken), 2) == roundOneVotes,
+            stake.totalGovPowerRemoved(address(childToken), 2) == roundOneGovPower,
             "the removal is recorded in round 2"
         );
         require(
-            stake.totalGovVotesAdded(address(childToken), 1)
-                == stake.totalGovVotesAdded(address(childToken), 2),
+            stake.totalGovPowerAdded(address(childToken), 1)
+                == stake.totalGovPowerAdded(address(childToken), 2),
             "round 2 adds nothing"
         );
-        require(stake.totalGovVotesRemoved(address(childToken), 1) == 0, "round 1 removes nothing");
+        require(stake.totalGovPowerRemoved(address(childToken), 1) == 0, "round 1 removes nothing");
     }
 
     function testRoundGatedGettersRevertForFutureRound() external {
@@ -1773,7 +1782,7 @@ contract StakeTest {
 
         // Every point-in-time read is gated the same way, so no getter can report the latest record as
         // if it belonged to a round that has not started.
-        bytes4[2] memory memberScoped = [stake.govVotes.selector, stake.validBoostShares.selector];
+        bytes4[2] memory memberScoped = [stake.govPower.selector, stake.validBoostShares.selector];
         for (uint256 i; i < memberScoped.length; ++i) {
             _expectRevertData(
                 address(stake),
@@ -1784,9 +1793,9 @@ contract StakeTest {
         }
 
         bytes4[6] memory communityScoped = [
-            stake.totalGovVotes.selector,
-            stake.totalGovVotesAdded.selector,
-            stake.totalGovVotesRemoved.selector,
+            stake.totalGovPower.selector,
+            stake.totalGovPowerAdded.selector,
+            stake.totalGovPowerRemoved.selector,
             stake.totalValidBoostShares.selector,
             stake.totalValidBoostSharesAdded.selector,
             stake.totalValidBoostSharesRemoved.selector
@@ -2329,6 +2338,14 @@ contract StakeTest {
 
         require(sourceBoostAfter == 0, "Source boost should be moved");
         require(targetBoostAfter == 500e18, "Target should receive boost");
+        require(
+            stake.totalValidBoostSharesAdded(address(childToken), 20) == sourceBoostBefore,
+            "moving boost does not add to community history"
+        );
+        require(
+            stake.totalValidBoostSharesRemoved(address(childToken), 20) == 0,
+            "moving boost does not remove from community history"
+        );
     }
 
     // ============ Reserve Boundary Tests ============
@@ -2426,15 +2443,15 @@ contract StakeTest {
     // ============ Extreme Value Boundary Tests ============
 
     function testStakeLiquidityWithMinimumPromisedPhases() external {
-        (uint256 govVotes, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 1);
+        (uint256 govPower, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 1);
         require(shares > 0, "Should mint shares");
-        require(govVotes == shares * 1, "Gov votes should be shares * 1");
+        require(govPower == shares * 1, "Governance power should be shares * 1");
     }
 
     function testStakeLiquidityWithMaximumPromisedPhases() external {
-        (uint256 govVotes, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 100);
+        (uint256 govPower, uint256 shares) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 100);
         require(shares > 0, "Should mint shares");
-        require(govVotes == shares * 100, "Gov votes should be shares * 100");
+        require(govPower == shares * 100, "Governance power should be shares * 100");
     }
 
     function testMultipleStakesAccumulate() external {
@@ -2447,26 +2464,26 @@ contract StakeTest {
         require(shares2 > shares1, "Shares should accumulate");
     }
 
-    function testGlobalGovVotesTracking() external {
-        uint256 govVotesBefore = _totalGovVotes(address(childToken));
-        require(govVotesBefore == 0, "Should start at zero");
+    function testTotalGovPowerTracking() external {
+        uint256 govPowerBefore = _totalGovPower(address(childToken));
+        require(govPowerBefore == 0, "Should start at zero");
 
-        (uint256 govVotesAdded, ) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
+        (uint256 govPowerAdded, ) = stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
-        uint256 govVotesAfter = _totalGovVotes(address(childToken));
-        require(govVotesAfter == govVotesAdded, "Global votes should match added");
+        uint256 govPowerAfter = _totalGovPower(address(childToken));
+        require(govPowerAfter == govPowerAdded, "Total governance power should match added");
     }
 
-    function testGlobalGovVotesDecreasesOnUnstake() external {
+    function testTotalGovPowerDecreasesOnUnstake() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
-        uint256 govVotesBefore = _totalGovVotes(address(childToken));
+        uint256 govPowerBefore = _totalGovPower(address(childToken));
 
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
 
-        uint256 govVotesAfter = _totalGovVotes(address(childToken));
-        require(govVotesAfter == 0, "Global votes should be zero after unstake");
-        require(govVotesBefore > 0, "Should have had votes before");
+        uint256 govPowerAfter = _totalGovPower(address(childToken));
+        require(govPowerAfter == 0, "Total governance power should be zero after unstake");
+        require(govPowerBefore > 0, "Should have had governance power before");
     }
 
     // ============ Precise Withdraw Validation Tests ============
@@ -2501,10 +2518,10 @@ contract StakeTest {
             uint256 unlockPhase,
             uint256 tokenAmount,
             uint256 parentTokenAmount,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         ) = stake.memberStake(address(childToken), memberId1);
 
-        require(firstGovVoteRound == phase.currentPhase(), "First gov vote round should be the staking round");
+        require(firstGovPowerRound == phase.currentPhase(), "First governance power round should be the staking round");
         require(liquidityShares > 0, "Should have liquidity shares");
         require(boostShares == 0, "Should have no boost shares");
         require(promisedPhases == 10, "Should have 10 promised phases");
@@ -2629,17 +2646,17 @@ contract StakeTest {
         pair.setReserves(200000e18, 100000e18);
 
         stakeAsOwner(owner1, memberId1, 2000e18, 1000e18, 10);
-        // A first stake at a lower promised phase gives the measured call a vote delta below the total.
+        // A first stake at a lower promised phase gives the measured call a power delta below the total.
         stakeAsOwner(owner2, memberId2, 2000e18, 1000e18, 5);
 
         (uint256 memberSharesBefore,,,,,,) = stake.memberStake(address(childToken), memberId2);
         vm().recordLogs();
-        (uint256 govVotes, uint256 shares) = stakeAsOwner(owner2, memberId2, 2000e18, 1000e18, 10);
-        require(govVotes > 0, "Should add gov votes");
+        (uint256 govPower, uint256 shares) = stakeAsOwner(owner2, memberId2, 2000e18, 1000e18, 10);
+        require(govPower > 0, "Should add governance power");
         require(shares > 0, "Should add shares");
 
         (uint256 totalLiquidityShares, , uint256 withdrawableAfter, , , , ,) = stake.totalStake(address(childToken));
-        uint256 totalGovVotes = _totalGovVotes(address(childToken));
+        uint256 totalGovPower = _totalGovPower(address(childToken));
         Vm.Log[] memory logs = vm().getRecordedLogs();
         bytes32 topic = keccak256(
             "LiquidityStaked(address,uint256,uint256,address,address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)"
@@ -2658,17 +2675,17 @@ contract StakeTest {
             require(eventData.tokenAmount != eventData.parentTokenAmount, "the two deposit amounts must be tellable apart");
             require(eventData.promisedWaitingPhases == 10, "event promised phases");
             require(eventData.prevPromisedWaitingPhases == 5, "event previous promised phases");
-            require(eventData.govVotesAdded == govVotes, "event vote delta matches the return value");
+            require(eventData.govPowerAdded == govPower, "event power delta matches the return value");
             require(
-                eventData.govVotesAdded == (memberSharesBefore + shares) * 10 - memberSharesBefore * 5,
-                "event vote delta"
+                eventData.govPowerAdded == (memberSharesBefore + shares) * 10 - memberSharesBefore * 5,
+                "event power delta"
             );
             require(eventData.caller == owner2, "event caller");
             require(eventData.memberOwner == owner2, "event member owner");
             require(eventData.liquiditySharesAdded == shares, "event shares added");
             require(eventData.liquidityShares == memberSharesBefore + shares, "event member shares");
             require(eventData.totalLiquidityShares == totalLiquidityShares, "event global shares");
-            require(eventData.totalGovVotes == totalGovVotes, "event global votes");
+            require(eventData.totalGovPower == totalGovPower, "event total governance power");
             require(eventData.totalWithdrawableLp == withdrawableAfter, "event total withdrawable");
             found = true;
         }
@@ -2726,7 +2743,7 @@ contract StakeTest {
         vm().prank(owner2);
         childToken.approve(address(stake), 1000e18);
 
-        // A warm-up stake gives the measured call a non-zero history and a non-zero vote delta.
+        // A warm-up stake gives the measured call a non-zero history and a non-zero power delta.
         vm().prank(owner2);
         stake.stakeBoost(address(childToken), 25e18, 10, memberId2, type(uint256).max);
 
@@ -2770,9 +2787,9 @@ contract StakeTest {
             require(eventData.prevPromisedWaitingPhases != eventData.promisedWaitingPhases, "old and new differ");
             require(eventData.caller == owner2, "event caller");
             require(eventData.memberOwner == owner2, "event member owner");
-            require(eventData.govVotesAdded == memberShares * 2, "event vote delta");
-            require(eventData.govVotes == memberShares * 12, "event member votes");
-            require(eventData.govVotes != eventData.govVotesAdded, "the delta and the total must be tellable apart");
+            require(eventData.govPowerAdded == memberShares * 2, "event power delta");
+            require(eventData.govPower == memberShares * 12, "event member governance power");
+            require(eventData.govPower != eventData.govPowerAdded, "the delta and the total must be tellable apart");
             require(eventData.boostShares == 75e18, "event member boost");
             require(eventData.totalBoostShares == 215e18, "event global boost");
             (, , , , uint256 balanceBoostTotal, , ,) = stake.totalStake(address(childToken));
@@ -2782,7 +2799,7 @@ contract StakeTest {
                 eventData.totalValidBoostShares == stake.totalValidBoostShares(address(childToken), 1),
                 "event total matches the community ledger"
             );
-            require(eventData.totalGovVotes == _totalGovVotes(address(childToken)), "event global votes");
+            require(eventData.totalGovPower == _totalGovPower(address(childToken)), "event total governance power");
             found = true;
         }
         require(found, "missing BoostStaked");
@@ -2830,23 +2847,23 @@ contract StakeTest {
             require(logs[i].topics[3] == bytes32(memberId2), "event member");
             (
                 uint256 promisedWaitingPhases,
-                uint256 removedVotes,
+                uint256 govPowerRemoved,
                 uint256 liquidityShares,
                 uint256 boostShares,
                 uint256 totalValidBoostShares,
-                uint256 totalGovVotes
+                uint256 totalGovPower
             ) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256, uint256, uint256));
             require(promisedWaitingPhases == 10, "event promised phases");
             require(liquidityShares == shares, "event member shares");
-            require(removedVotes == liquidityShares * 10, "event removed votes");
+            require(govPowerRemoved == liquidityShares * 10, "event removed governance power");
             require(boostShares == 0, "event member boost");
             require(totalValidBoostShares == 100e18, "event global valid boost");
             require(
                 totalValidBoostShares == stake.totalValidBoostShares(address(childToken), 1),
                 "event total matches the community ledger"
             );
-            require(totalGovVotes == _totalGovVotes(address(childToken)), "event global votes");
-            require(totalGovVotes != totalValidBoostShares, "vote and boost totals stay apart");
+            require(totalGovPower == _totalGovPower(address(childToken)), "event total governance power");
+            require(totalGovPower != totalValidBoostShares, "vote and boost totals stay apart");
             found = true;
         }
         require(found, "missing Unstaked");
@@ -2939,13 +2956,13 @@ contract StakeTest {
         uint256 round;
         uint256 liquiditySharesMerged;
         uint256 boostSharesMerged;
-        uint256 targetGovVotes;
+        uint256 targetGovPower;
         uint256 targetLiquidityShares;
         uint256 targetBoostShares;
         uint256 targetPromisedWaitingPhases;
-        uint256 prevSourceGovVotes;
+        uint256 prevSourceGovPower;
         uint256 prevSourcePromisedWaitingPhases;
-        uint256 totalGovVotes;
+        uint256 totalGovPower;
     }
 
     function testMergeStakeEmitsTargetPostState() external {
@@ -2956,7 +2973,7 @@ contract StakeTest {
         childToken.approve(address(stake), 50e18);
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 50e18, 10, memberId3, type(uint256).max);
-        // A third position keeps `targetGovVotes` and `totalGovVotes` apart.
+        // A third position keeps `targetGovPower` and `totalGovPower` apart.
         stakeAsOwner(owner1, memberId1, 400e18, 400e18, 10);
 
         vm().recordLogs();
@@ -2983,14 +3000,14 @@ contract StakeTest {
             require(payload.targetLiquidityShares == shares + targetSharesBefore, "event target shares");
             require(payload.targetBoostShares == 50e18, "event target boost");
             require(payload.targetPromisedWaitingPhases == 10, "event target phases");
-            require(payload.targetGovVotes == (shares + targetSharesBefore) * 10, "event target gov votes");
-            require(payload.prevSourceGovVotes == shares * 10, "event source votes before the merge");
+            require(payload.targetGovPower == (shares + targetSharesBefore) * 10, "event target governance power");
+            require(payload.prevSourceGovPower == shares * 10, "event source governance power before the merge");
             require(payload.prevSourcePromisedWaitingPhases == 10, "event source phases before the merge");
             require(
-                payload.totalGovVotes == _totalGovVotes(address(childToken)),
-                "event global votes after the merge"
+                payload.totalGovPower == _totalGovPower(address(childToken)),
+                "event total governance power after the merge"
             );
-            require(payload.totalGovVotes != payload.targetGovVotes, "global and target votes stay apart");
+            require(payload.totalGovPower != payload.targetGovPower, "global and target governance power stay apart");
             found = true;
         }
         require(found, "missing StakesMerged");
@@ -2998,13 +3015,13 @@ contract StakeTest {
         // The community total is not maintained on its own: it has to equal the sum of the members at
         // every write point, and the merge is the only one where the two ledgers move by different
         // amounts (the source is removed at its own waiting phases, the target is re-priced at its own).
-        uint256 memberSum = _govVotes(address(childToken), memberId1)
-            + _govVotes(address(childToken), memberId2) + _govVotes(address(childToken), memberId3);
+        uint256 memberSum = _govPower(address(childToken), memberId1)
+            + _govPower(address(childToken), memberId2) + _govPower(address(childToken), memberId3);
         require(memberSum > 0, "the fixture keeps the sum non-zero");
         require(
-            _totalGovVotes(address(childToken)) == memberSum, "the community total equals the sum of members"
+            _totalGovPower(address(childToken)) == memberSum, "the community total equals the sum of members"
         );
-        require(_govVotes(address(childToken), memberId2) == 0, "the merged source holds no votes");
+        require(_govPower(address(childToken), memberId2) == 0, "the merged source holds no governance power");
     }
 
     function testBoostIncreasesGlobalBoostShares() external {
@@ -3054,21 +3071,21 @@ contract StakeTest {
         require(cachedPair == address(0), "Should return zero for unregistered token");
     }
 
-    function testGovVotesReturnsZeroAfterUnstake() external {
+    function testGovPowerReturnsZeroAfterUnstake() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
-        uint256 votesBefore = _govVotes(address(childToken), memberId1);
-        require(votesBefore > 0, "Should have votes before unstake");
+        uint256 govPowerBefore = _govPower(address(childToken), memberId1);
+        require(govPowerBefore > 0, "Should have governance power before unstake");
 
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
 
-        uint256 votesAfter = _govVotes(address(childToken), memberId1);
-        require(votesAfter == 0, "Should have zero votes after unstake");
+        uint256 govPowerAfter = _govPower(address(childToken), memberId1);
+        require(govPowerAfter == 0, "Should have zero governance power after unstake");
     }
 
-    function testGovVotesForNonExistentStake() external view {
-        uint256 votes = _govVotes(address(childToken), 999);
+    function testGovPowerForNonExistentStake() external view {
+        uint256 votes = _govPower(address(childToken), 999);
         require(votes == 0, "Should return zero for non-existent stake");
     }
 
@@ -3081,10 +3098,10 @@ contract StakeTest {
             uint256 totalBoost,
             uint256 tokenAmount,
             uint256 parentAmount,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         ) = stake.totalStake(address(childToken));
 
-        require(firstGovVoteRound == 0, "Community first gov vote round should be zero");
+        require(firstGovPowerRound == 0, "Community first governance power round should be zero");
         require(totalShares == 0, "Total shares should be zero");
         require(totalLp == 0, "Total LP should be zero");
         require(withdrawableLp == 0, "Withdrawable LP should be zero");
@@ -3102,10 +3119,10 @@ contract StakeTest {
             uint256 unlock,
             uint256 tokenAmount,
             uint256 parentAmount,
-            uint256 firstGovVoteRound
+            uint256 firstGovPowerRound
         ) = stake.memberStake(address(childToken), memberId1);
 
-        require(firstGovVoteRound == 0, "First gov vote round should be zero");
+        require(firstGovPowerRound == 0, "First governance power round should be zero");
         require(shares == 0, "Shares should be zero");
         require(boost == 0, "Boost should be zero");
         require(phases == 0, "Phases should be zero");
@@ -3124,8 +3141,8 @@ contract StakeTest {
         require(burned == 0, "Should start at zero");
     }
 
-    function testGlobalGovVotesStartsAtZero() external view {
-        uint256 votes = _totalGovVotes(address(childToken));
+    function testTotalGovPowerStartsAtZero() external view {
+        uint256 votes = _totalGovPower(address(childToken));
         require(votes == 0, "Should start at zero");
     }
 
@@ -3384,9 +3401,9 @@ contract StakeTest {
         require(principal == 1000e18, "principal ledger is the token side");
         uint256 mintedShare = (principal * childToken.totalSupply()) / childToken.MAX_SUPPLY();
         uint256 expectedTotalCap = mintedShare * stake.LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR() * BOOST_STAKE_SUPPLY_FACTOR;
-        uint256 totalVotes = _totalGovVotes(address(childToken));
-        uint256 memberVotes = _govVotes(address(childToken), memberId1);
-        uint256 expectedMemberCap = (expectedTotalCap * memberVotes / totalVotes) * BOOST_STAKE_MULTIPLIER;
+        uint256 totalGovPowerAtRound = _totalGovPower(address(childToken));
+        uint256 memberGovPower = _govPower(address(childToken), memberId1);
+        uint256 expectedMemberCap = (expectedTotalCap * memberGovPower / totalGovPowerAtRound) * BOOST_STAKE_MULTIPLIER;
 
         (uint256 memberCap, uint256 memberUsed) = stake.boostStakeCap(address(childToken), memberId1);
         require(memberCap == expectedMemberCap, "member cap formula");
@@ -3580,12 +3597,12 @@ contract StakeTest {
         childToken.burn(childToken.totalSupply() / 2);
 
         uint256 round = phase.currentPhase();
-        uint256 votesAfter = stake.govVotes(address(childToken), round, memberId1)
-            + stake.govVotes(address(childToken), round, memberId2);
+        uint256 govPowerAfter = stake.govPower(address(childToken), round, memberId1)
+            + stake.govPower(address(childToken), round, memberId2);
         uint256 principal = stake.liquidityTokenAmount(address(childToken));
         uint256 baseCap = ((principal * childToken.totalSupply()) / childToken.MAX_SUPPLY())
             * stake.LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR() * BOOST_STAKE_SUPPLY_FACTOR;
-        uint256 allowed = (baseCap * votesAfter / stake.totalGovVotes(address(childToken), round))
+        uint256 allowed = (baseCap * govPowerAfter / stake.totalGovPower(address(childToken), round))
             * BOOST_STAKE_MULTIPLIER;
 
         phase.setPhase(20);
@@ -3646,12 +3663,12 @@ contract StakeTest {
         childToken.burn(600000e18);
 
         uint256 round = phase.currentPhase();
-        uint256 votesAfter = stake.govVotes(address(childToken), round, memberId1)
-            + stake.govVotes(address(childToken), round, memberId2);
+        uint256 govPowerAfter = stake.govPower(address(childToken), round, memberId1)
+            + stake.govPower(address(childToken), round, memberId2);
         uint256 principal = stake.liquidityTokenAmount(address(childToken));
         uint256 baseCap = ((principal * childToken.totalSupply()) / childToken.MAX_SUPPLY())
             * stake.LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR() * BOOST_STAKE_SUPPLY_FACTOR;
-        uint256 allowed = (baseCap * votesAfter / stake.totalGovVotes(address(childToken), round))
+        uint256 allowed = (baseCap * govPowerAfter / stake.totalGovPower(address(childToken), round))
             * BOOST_STAKE_MULTIPLIER;
 
         phase.setPhase(20);
@@ -3667,7 +3684,7 @@ contract StakeTest {
         require(targetUsed == 0, "reverted merge leaves the target empty");
     }
 
-    function testFirstGovVoteRoundRecordsTheStakingRound() external {
+    function testFirstGovPowerRoundRecordsTheStakingRound() external {
         phase.setPhase(7);
 
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
@@ -3678,12 +3695,12 @@ contract StakeTest {
             stake.totalStake(address(childToken));
 
         require(liquidityShares > 0, "Liquidity shares should be recorded");
-        require(memberFirstRound == 7, "Member first gov vote round should be the staking round");
-        require(communityFirstRound == 7, "Community first gov vote round should be the staking round");
+        require(memberFirstRound == 7, "Member first governance power round should be the staking round");
+        require(communityFirstRound == 7, "Community first governance power round should be the staking round");
         require(totalLiquidityShares == liquidityShares, "Community shares should match the single position");
     }
 
-    function testFirstGovVoteRoundSurvivesTopUps() external {
+    function testFirstGovPowerRoundSurvivesTopUps() external {
         phase.setPhase(3);
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
@@ -3697,7 +3714,7 @@ contract StakeTest {
         require(communityFirstRound == 3, "Top-up must not move the community's first round");
     }
 
-    function testFirstGovVoteRoundKeepsTheEarlierCommunityRound() external {
+    function testFirstGovPowerRoundKeepsTheEarlierCommunityRound() external {
         phase.setPhase(2);
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
@@ -3713,7 +3730,7 @@ contract StakeTest {
         require(communityFirstRound == 2, "Community keeps the earliest round");
     }
 
-    function testFirstGovVoteRoundResetsAfterFullWithdraw() external {
+    function testFirstGovPowerRoundResetsAfterFullWithdraw() external {
         phase.setPhase(2);
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 1);
 
@@ -3737,7 +3754,7 @@ contract StakeTest {
         require(communityFirstRound == 2, "Community round is never reset");
     }
 
-    function testFirstGovVoteRoundOnMergeIntoEmptyTarget() external {
+    function testFirstGovPowerRoundOnMergeIntoEmptyTarget() external {
         phase.setPhase(5);
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
@@ -3752,7 +3769,7 @@ contract StakeTest {
         require(targetFirstRound == 16, "Empty target records the merge round");
     }
 
-    function testFirstGovVoteRoundOnMergeIntoFundedTarget() external {
+    function testFirstGovPowerRoundOnMergeIntoFundedTarget() external {
         phase.setPhase(4);
         stakeAsOwner(owner2, memberId2, 1000e18, 1000e18, 10);
 
@@ -3767,7 +3784,7 @@ contract StakeTest {
         require(targetFirstRound == 4, "Funded target keeps its earlier round");
     }
 
-    function testFirstGovVoteRoundIgnoresBoostOnlyPositions() external {
+    function testFirstGovPowerRoundIgnoresBoostOnlyPositions() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         phase.setPhase(3);
@@ -3780,7 +3797,7 @@ contract StakeTest {
         require(firstRound == 1, "Boost stake must not move the member's first round");
     }
 
-    function testCommunityFirstGovVoteRoundSurvivesEveryMemberLeaving() external {
+    function testCommunityFirstGovPowerRoundSurvivesEveryMemberLeaving() external {
         phase.setPhase(2);
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 1);
 
@@ -3802,7 +3819,7 @@ contract StakeTest {
         require(afterRestake == 2, "Community round must not be rewritten by a later position");
     }
 
-    function testFirstGovVoteRoundIsZeroWithoutAnyStake() external view {
+    function testFirstGovPowerRoundIsZeroWithoutAnyStake() external view {
         (, , , , , , uint256 memberFirstRound) = stake.memberStake(address(childToken), memberId1);
         (, , , , , , , uint256 communityFirstRound) = stake.totalStake(address(childToken));
 

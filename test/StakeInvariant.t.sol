@@ -285,13 +285,13 @@ contract StakeInvariantTest {
     // ============ Invariants: the round ledgers ============
 
     /// @notice `Added - Removed` is the same thing as the sum over members of the round's valid votes.
-    function invariant_GovVotesMatchMemberSum() public view {
+    function invariant_GovPowerMatchMemberSum() public view {
         uint256 round = phase.currentPhase();
         uint256 sum;
         for (uint256 i = 0; i < MEMBER_COUNT; i++) {
-            sum += stake.govVotes(address(token), round, _memberIds[i]);
+            sum += stake.govPower(address(token), round, _memberIds[i]);
         }
-        assert(stake.totalGovVotes(address(token), round) == sum);
+        assert(stake.totalGovPower(address(token), round) == sum);
     }
 
     function invariant_ValidBoostSharesMatchMemberSum() public view {
@@ -309,8 +309,8 @@ contract StakeInvariantTest {
         uint256 currentRound = phase.currentPhase();
         for (uint256 round = 1; round <= currentRound; round++) {
             assert(
-                stake.totalGovVotesAdded(address(token), round)
-                    >= stake.totalGovVotesRemoved(address(token), round)
+                stake.totalGovPowerAdded(address(token), round)
+                    >= stake.totalGovPowerRemoved(address(token), round)
             );
             assert(
                 stake.totalValidBoostSharesAdded(address(token), round)
@@ -326,7 +326,7 @@ contract StakeInvariantTest {
         for (uint256 i = 0; i < MEMBER_COUNT; i++) {
             (, , , uint256 unlockRequestPhase,,,) = stake.memberStake(address(token), _memberIds[i]);
             if (unlockRequestPhase == 0) continue;
-            assert(stake.govVotes(address(token), round, _memberIds[i]) == 0);
+            assert(stake.govPower(address(token), round, _memberIds[i]) == 0);
             assert(stake.validBoostShares(address(token), round, _memberIds[i]) == 0);
         }
     }
@@ -338,7 +338,7 @@ contract StakeInvariantTest {
         for (uint256 i = 0; i < MEMBER_COUNT; i++) {
             (uint256 liquidityShares,,,,,,) = stake.memberStake(address(token), _memberIds[i]);
             if (liquidityShares != 0) continue;
-            assert(stake.govVotes(address(token), round, _memberIds[i]) == 0);
+            assert(stake.govPower(address(token), round, _memberIds[i]) == 0);
         }
     }
 
@@ -370,7 +370,7 @@ contract StakeInvariantTest {
         invariant_BoostSharesAreFullyBacked();
         invariant_AccountedLpWithinHeldBalance();
         invariant_PrincipalLedgerWithinHeldTokens();
-        invariant_GovVotesMatchMemberSum();
+        invariant_GovPowerMatchMemberSum();
         invariant_ValidBoostSharesMatchMemberSum();
         invariant_RemovedNeverExceedsAdded();
         invariant_UnlockZeroesTheCurrentRound();
