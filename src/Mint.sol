@@ -19,6 +19,14 @@ contract Mint is IMint {
         uint256 amount;
     }
 
+    struct ProposalRewardVotes {
+        uint256 voteAmount;
+        uint256 totalVoteAmount;
+        uint256 minVoteAmount;
+        bool belowThreshold;
+        bool qualified;
+    }
+
     // tokenAddress => cumulative reward reserved across rounds
     mapping(address => uint256) internal _totalRewardReserved;
     // tokenAddress => cumulative reward minted across rounds
@@ -154,25 +162,17 @@ contract Mint is IMint {
         uint256 round,
         uint256 proposalId
     ) external {
-        _checkSettlementRound(tokenAddress, round);
-        {
-            ProposalRewardStatus status = _proposalRewardStatus[tokenAddress][round][proposalId];
-            if (status == ProposalRewardStatus.Minted) {
-                revert ProposalRewardAlreadyMinted(tokenAddress, round, proposalId);
-            }
-            if (status == ProposalRewardStatus.Burned) return;
-        }
+        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Burned) return;
 
-        (uint256 voteAmount, uint256 totalVoteAmount, uint256 minVoteAmount) =
-            _proposalVotesAndThreshold(tokenAddress, round, proposalId);
-        if (voteAmount == 0 || voteAmount >= minVoteAmount) return;
+        ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
+        if (votes.voteAmount == 0 || votes.qualified) return;
 
         uint256 pool = _proposalReward[tokenAddress][round];
-        uint256 amount = _proposalRewardShare(pool, voteAmount, totalVoteAmount);
+        uint256 amount = _proposalRewardAmountByVotes(pool, votes);
         _proposalRewardStatus[tokenAddress][round][proposalId] = ProposalRewardStatus.Burned;
 
         ProposalBurnState storage progress = _proposalBurnProgress[tokenAddress][round];
-        progress.voteAmount += voteAmount;
+        progress.voteAmount += votes.voteAmount;
         progress.amount += amount;
         _totalRewardBurned[tokenAddress] += amount;
 
@@ -185,7 +185,7 @@ contract Mint is IMint {
         });
 
         // Load-bearing: Counting each below-threshold proposal once makes equality proof that only rounding dust remains.
-        if (progress.voteAmount == totalVoteAmount) {
+        if (progress.voteAmount == votes.totalVoteAmount) {
             _burnCancelledPool(tokenAddress, round, pool - progress.amount, BurnReason.ProposalPoolCancelled);
         }
     }
@@ -226,28 +226,20 @@ contract Mint is IMint {
             revert ZeroRecipientAddress();
         }
 
-        _checkSettlementRound(tokenAddress, round);
-        {
-            ProposalRewardStatus status = _proposalRewardStatus[tokenAddress][round][proposalId];
-            if (status == ProposalRewardStatus.Minted) {
-                revert ProposalRewardAlreadyMinted(tokenAddress, round, proposalId);
-            }
-            if (status == ProposalRewardStatus.Burned) {
-                revert ProposalRewardAlreadyBurned(tokenAddress, round, proposalId);
-            }
+        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Burned) {
+            revert ProposalRewardAlreadyBurned(tokenAddress, round, proposalId);
         }
 
         {
-            uint256 pool = _proposalReward[tokenAddress][round];
-            (uint256 voteAmount, uint256 totalVoteAmount, uint256 minVoteAmount) =
-                _proposalVotesAndThreshold(tokenAddress, round, proposalId);
-            if (voteAmount < minVoteAmount) {
-                revert ProposalBelowThreshold(tokenAddress, round, proposalId, voteAmount, minVoteAmount);
+            ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
+            if (votes.belowThreshold) {
+                revert ProposalBelowThreshold(tokenAddress, round, proposalId, votes.voteAmount, votes.minVoteAmount);
             }
+            uint256 pool = _proposalReward[tokenAddress][round];
             if (pool == 0) {
                 revert ProposalPoolEmpty(tokenAddress, round);
             }
-            amount = _proposalRewardShare(pool, voteAmount, totalVoteAmount);
+            amount = _proposalRewardAmountByVotes(pool, votes);
             if (amount == 0) {
                 revert ProposalRewardRoundedToZero(tokenAddress, round, proposalId);
             }
@@ -308,15 +300,6 @@ contract Mint is IMint {
         return (voteRewards, boostRewards);
     }
 
-    function _proposalRewardShare(
-        uint256 pool,
-        uint256 voteAmount,
-        uint256 totalVoteAmount
-    ) private pure returns (uint256) {
-        if (totalVoteAmount == 0) return 0;
-        return Math.mulDiv(pool, voteAmount, totalVoteAmount);
-    }
-
     function proposalRewardSettlement(
         address tokenAddress,
         uint256 round,
@@ -326,10 +309,9 @@ contract Mint is IMint {
         ISubmit(SUBMIT_ADDRESS).proposalTarget(tokenAddress, proposalId);
 
         status = _proposalRewardStatus[tokenAddress][round][proposalId];
-        (uint256 voteAmount, uint256 totalVoteAmount, uint256 minVoteAmount) =
-            _proposalVotesAndThreshold(tokenAddress, round, proposalId);
-        if (status == ProposalRewardStatus.Burned || voteAmount >= minVoteAmount) {
-            amount = _proposalRewardShare(_proposalReward[tokenAddress][round], voteAmount, totalVoteAmount);
+        ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
+        if (status == ProposalRewardStatus.Burned || votes.qualified) {
+            amount = _proposalRewardAmountByVotes(_proposalReward[tokenAddress][round], votes);
         }
     }
 
@@ -397,25 +379,7 @@ contract Mint is IMint {
         uint256 round,
         uint256 proposalId
     ) external view returns (bool) {
-        (uint256 proposalVoteAmount, , uint256 minVoteAmount) =
-            _proposalVotesAndThreshold(tokenAddress, round, proposalId);
-
-        return proposalVoteAmount > 0 && proposalVoteAmount >= minVoteAmount;
-    }
-
-    function _proposalVotesAndThreshold(
-        address tokenAddress,
-        uint256 round,
-        uint256 proposalId
-    ) private view returns (uint256 voteAmount, uint256 totalVoteAmount, uint256 minVoteAmount) {
-        voteAmount = IVote(VOTE_ADDRESS).voteAmountByProposalId(tokenAddress, round, proposalId);
-        totalVoteAmount = IVote(VOTE_ADDRESS).totalVoteAmount(tokenAddress, round);
-        minVoteAmount = _minProposalVoteAmount(totalVoteAmount);
-    }
-
-    function _minProposalVoteAmount(uint256 totalVoteAmount) internal view returns (uint256) {
-        return Math.mulDiv(totalVoteAmount, PROPOSAL_REWARD_MIN_VOTE_RATIO, PRECISION, Math.Rounding.Ceil);
-    // forge-lint: disable-next-item(calls-loop)
+        return _proposalRewardVotes(tokenAddress, round, proposalId).qualified;
     }
 
     function rewardAvailable(address tokenAddress) public view returns (uint256) {
@@ -425,6 +389,43 @@ contract Mint is IMint {
 
     function reservedAvailable(address tokenAddress) public view returns (uint256) {
         return _totalRewardReserved[tokenAddress] - _totalRewardMinted[tokenAddress] - _totalRewardBurned[tokenAddress];
+    }
+
+    function _checkProposalRewardSettlement(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId
+    ) private view returns (ProposalRewardStatus status) {
+        _checkSettlementRound(tokenAddress, round);
+        status = _proposalRewardStatus[tokenAddress][round][proposalId];
+        if (status == ProposalRewardStatus.Minted) {
+            revert ProposalRewardAlreadyMinted(tokenAddress, round, proposalId);
+        }
+    }
+
+    function _proposalRewardVotes(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId
+    ) private view returns (ProposalRewardVotes memory votes) {
+        IVote vote = IVote(VOTE_ADDRESS);
+        votes.voteAmount = vote.voteAmountByProposalId(tokenAddress, round, proposalId);
+        votes.totalVoteAmount = vote.totalVoteAmount(tokenAddress, round);
+        votes.minVoteAmount = _minProposalVoteAmount(votes.totalVoteAmount);
+        votes.belowThreshold = votes.voteAmount < votes.minVoteAmount;
+        votes.qualified = votes.voteAmount > 0 && !votes.belowThreshold;
+    }
+
+    function _proposalRewardAmountByVotes(
+        uint256 proposalRewardPool,
+        ProposalRewardVotes memory votes
+    ) private pure returns (uint256) {
+        if (votes.totalVoteAmount == 0) return 0;
+        return Math.mulDiv(proposalRewardPool, votes.voteAmount, votes.totalVoteAmount);
+    }
+
+    function _minProposalVoteAmount(uint256 totalVoteAmount) internal view returns (uint256) {
+        return Math.mulDiv(totalVoteAmount, PROPOSAL_REWARD_MIN_VOTE_RATIO, PRECISION, Math.Rounding.Ceil);
     }
 
     // forge-lint: disable-next-item(calls-loop)

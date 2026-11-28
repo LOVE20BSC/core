@@ -317,6 +317,27 @@ contract MintTest {
         mint.mintProposalReward(address(token), 1, 1, address(this));
     }
 
+    function testZeroVoteProposalAtZeroThresholdCannotSettle() public {
+        firstVotes = 0;
+        secondVotes = 1;
+        proposalCount = 2;
+        minVoteRatio = 0;
+        setupMint(1000, 10000, 0, 1e17);
+        address tokenAddress = address(token);
+
+        require(mint.proposalReward(tokenAddress, 1) > 0, "round has a reserved proposal pool");
+        require(!mint.isProposalIdWithReward(tokenAddress, 1, 1), "zero votes cannot qualify");
+
+        mint.burnProposalReward(tokenAddress, 1, 1);
+        (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(tokenAddress, 1, 1);
+        require(amount == 0 && status == ProposalRewardStatus.Unsettled, "zero-vote proposal stays unsettled");
+
+        vm.expectRevert(
+            abi.encodeWithSelector(IMintErrors.ProposalRewardRoundedToZero.selector, tokenAddress, 1, 1)
+        );
+        mint.mintProposalReward(tokenAddress, 1, 1, address(this));
+    }
+
     function testMemberRewardRoundedToZeroMustRevert() public {
         setupMint(999, 1000, 1e18, 0);
         vm.expectRevert(
