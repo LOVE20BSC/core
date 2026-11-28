@@ -1011,12 +1011,20 @@ contract SubmitTest {
             targetMode: TargetMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 submitterId = 2;
+        stake.setGovPower(TOKEN, submitterId, 100);
+        vm.prank(ALICE);
+        uint256 proposalId = submit.submitNewProposal(TOKEN, submitterId, body, "");
 
-        require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == proposalId, "wrong proposalId by submitter");
-        require(submit.submitterIdByProposalId(TOKEN, 1, proposalId) == 1, "wrong submitterId by proposal");
+        require(proposalId != submitterId, "test requires distinct IDs");
+        require(submit.proposalIdBySubmitterId(TOKEN, 1, submitterId) == proposalId, "wrong proposalId by submitter");
+        require(submit.submitterIdByProposalId(TOKEN, 1, proposalId) == submitterId, "wrong submitterId by proposal");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 999) == 0, "non-existent submitter");
         require(submit.submitterIdByProposalId(TOKEN, 1, 999) == 0, "non-existent proposal");
+
+        vm.roll(200);
+        require(submit.proposalIdBySubmitterId(TOKEN, 2, submitterId) == 0, "member has not submitted in round 2");
+        require(submit.submitterIdByProposalId(TOKEN, 2, proposalId) == 0, "proposal has not been submitted in round 2");
     }
 
     // ============ Multi-Token Tests ============
