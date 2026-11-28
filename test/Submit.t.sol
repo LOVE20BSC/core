@@ -722,6 +722,7 @@ contract SubmitTest {
         require(found, "missing ProposalSubmitted");
         require(submit.isSubmitted(TOKEN, 2, proposalId), "not submitted in round 2");
         require(submit.proposalIdBySubmitterId(TOKEN, 2, 3) == proposalId, "wrong lookup");
+        require(submit.submitterIdByProposalId(TOKEN, 2, proposalId) == 3, "wrong submitter lookup");
     }
 
     function testSubmitRejectsNonExistentProposal() external {

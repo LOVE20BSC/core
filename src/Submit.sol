@@ -40,12 +40,10 @@ contract Submit is ISubmit {
         internal _submits;
     // tokenAddress => round => target => SubmitInfo[]
     mapping(address => mapping(uint256 => mapping(address => SubmitInfo[]))) internal _submitInfosByTarget;
-    // tokenAddress => round => proposalId => SubmitInfo
-    mapping(address => mapping(uint256 => mapping(uint256 => SubmitInfo)))
-        internal _submitInfoByProposalId;
-    // tokenAddress => round => submitterId => SubmitInfo
-    mapping(address => mapping(uint256 => mapping(uint256 => SubmitInfo)))
-        internal _submitInfoBySubmitterId;
+    // tokenAddress => round => proposalId => submitterId
+    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _submitterIdByProposalId;
+    // tokenAddress => round => submitterId => proposalId
+    mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _proposalIdBySubmitterId;
 
     function currentRound() public view returns (uint256) {
         return IPhase(PHASE_ADDRESS).currentPhase();
@@ -159,9 +157,7 @@ contract Submit is ISubmit {
         uint256 round,
         uint256 proposalId
     ) public view returns (bool) {
-        return
-            _submitInfoByProposalId[tokenAddress][round][proposalId]
-                .submitterId != 0;
+        return _submitterIdByProposalId[tokenAddress][round][proposalId] != 0;
     }
 
     function proposalIds(address tokenAddress, uint256 offset, uint256 limit, bool reverse)
@@ -264,7 +260,7 @@ contract Submit is ISubmit {
         uint256 round,
         uint256 submitterId
     ) external view returns (uint256 proposalId) {
-        return _submitInfoBySubmitterId[tokenAddress][round][submitterId].proposalId;
+        return _proposalIdBySubmitterId[tokenAddress][round][submitterId];
     }
 
     function submitterIdByProposalId(
@@ -272,7 +268,7 @@ contract Submit is ISubmit {
         uint256 round,
         uint256 proposalId
     ) external view returns (uint256 submitterId) {
-        return _submitInfoByProposalId[tokenAddress][round][proposalId].submitterId;
+        return _submitterIdByProposalId[tokenAddress][round][proposalId];
     }
 
     function _checkProposalBody(ProposalBody calldata proposalBody) internal view {
@@ -336,10 +332,9 @@ contract Submit is ISubmit {
         uint256 round,
         uint256 memberId
     ) internal view {
-        if (
-            _submitInfoBySubmitterId[tokenAddress][round][memberId]
-                .submitterId != 0
-        ) revert MemberAlreadySubmitted(tokenAddress, round, memberId);
+        if (_proposalIdBySubmitterId[tokenAddress][round][memberId] != 0) {
+            revert MemberAlreadySubmitted(tokenAddress, round, memberId);
+        }
         if (_submits[tokenAddress][round].length >= SUBMIT_ROUND_LIMIT) {
             revert SubmitRoundFull(tokenAddress, round, SUBMIT_ROUND_LIMIT);
         }
@@ -359,12 +354,8 @@ contract Submit is ISubmit {
         _submits[tokenAddress][round].push(submitInfo);
         address target = _proposals[tokenAddress][proposalId - PROPOSAL_ID_TO_INDEX_OFFSET].body.target;
         _submitInfosByTarget[tokenAddress][round][target].push(submitInfo);
-        _submitInfoByProposalId[tokenAddress][round][
-            proposalId
-        ] = submitInfo;
-        _submitInfoBySubmitterId[tokenAddress][round][
-            memberId
-        ] = submitInfo;
+        _submitterIdByProposalId[tokenAddress][round][proposalId] = memberId;
+        _proposalIdBySubmitterId[tokenAddress][round][memberId] = proposalId;
 
         bool isFirstSubmit = _submits[tokenAddress][round].length == 1;
 
