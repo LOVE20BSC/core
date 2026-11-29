@@ -292,6 +292,10 @@ contract AirdropDistributor is IAirdropDistributor {
         if (quote.rejection == ClaimRejection.InvalidProof) {
             revert InvalidProof();
         }
+        // Every current ClaimRejection member is dispatched above: adding an enum member requires
+        // extending this dispatch. A value that still reaches here is a missing branch, not a user
+        // error, so it deliberately trips the Panic that the error standards reserve for
+        // unreachable invariants instead of pretending to be a rejection reason.
         assert(false);
     }
 
