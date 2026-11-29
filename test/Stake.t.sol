@@ -3,7 +3,7 @@ pragma solidity =0.8.37;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Stake} from "../src/Stake.sol";
-import {DexConfig} from "../src/interfaces/IStake.sol";
+import {DexConfig, IStakeEvents} from "../src/interfaces/IStake.sol";
 import {IStakeErrors} from "../src/interfaces/IStake.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -482,6 +482,48 @@ contract StakeTest {
         vm().prank(owner1);
         vm().expectRevert(abi.encodeWithSelector(IStakeErrors.UnstakeAlreadyRequested.selector, address(childToken), memberId1));
         stake.increasePromisedWaitingPhases(address(childToken), memberId1, 30);
+    }
+
+    /// Increasing the commitment from 7 to 23 with a 1000e18-share position must emit the exact
+    /// indexed keys and payload: round 1, previous 7, new value 23 and a 16_000e18 power delta.
+    /// The numbers intentionally differ from each other so a field swap cannot pass.
+    function testIncreasePromisedWaitingPhasesEmitsExactEvent() external {
+        stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 7);
+
+        vm().expectEmit(true, true, false, true, address(stake));
+        emit IStakeEvents.PromisedWaitingPhasesIncreased({
+            tokenAddress: address(childToken),
+            memberId: memberId1,
+            round: 1,
+            previous: 7,
+            promisedWaitingPhases: 23,
+            govPowerAdded: 16_000e18
+        });
+        vm().prank(owner1);
+        uint256 added = stake.increasePromisedWaitingPhases(address(childToken), memberId1, 23);
+        require(added == 16_000e18, "event delta equals the returned governance power");
+        require(stake.govPower(address(childToken), 1, memberId1) == 23_000e18, "round power increased");
+    }
+
+    /// An equal request is not a no-op: the event must still fire with a zero delta, the call
+    /// must return zero and the stored governance power must stay unchanged.
+    function testIncreasePromisedWaitingPhasesToSameValueEmitsZeroDelta() external {
+        stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 17);
+        uint256 govPowerBefore = stake.govPower(address(childToken), 1, memberId1);
+
+        vm().expectEmit(true, true, false, true, address(stake));
+        emit IStakeEvents.PromisedWaitingPhasesIncreased({
+            tokenAddress: address(childToken),
+            memberId: memberId1,
+            round: 1,
+            previous: 17,
+            promisedWaitingPhases: 17,
+            govPowerAdded: 0
+        });
+        vm().prank(owner1);
+        uint256 added = stake.increasePromisedWaitingPhases(address(childToken), memberId1, 17);
+        require(added == 0, "an equal request adds no governance power");
+        require(stake.govPower(address(childToken), 1, memberId1) == govPowerBefore, "power unchanged");
     }
 
     function testFundOperationsRejectExpiredDeadlineBeforeMovingFunds() external {
@@ -3916,6 +3958,7 @@ interface Vm {
     }
 
     function prank(address) external;
+    function expectEmit(bool, bool, bool, bool, address) external;
     function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
     function recordLogs() external;
