@@ -8,6 +8,9 @@ __pycache__/
 *.bin
 lcov.info
 
+# macOS 系统元数据（子模块工作树同样适用）
+.DS_Store
+
 # 敏感部署配置
 .account
 
