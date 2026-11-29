@@ -256,6 +256,7 @@ pnpm sync:network ../core/script/network/anvil31337_dev
 3. **参数检查**: 部署前仔细检查所有参数，特别是供应量和地址
 4. **测试先行**: 生产部署前先在测试网完整测试流程
 5. **鉴权根优先**: 发布前检查项里 `MEMBER_NFT_ADDRESS` 是**首要**核对项。`Launch`、`Stake`、`Submit`、`Vote`、`Mint` 的成员入口都以它的 `ownerOf` 为鉴权判据，绑错不是参数错而是鉴权失效；其余项（比例、供应量、依赖地址）错了至少不会让权限判断失真。`DeployCore` 部署后逐项 require，`21_check.sh` 独立复核，任一不一致即重新部署。
+6. **禁止旧状态迁移**: Phase 与 Submit 的存储布局在本轮提交中已变化（`96f7086` 删除两个观测索引后 Phase 的 `_segment*` 槽位整体前移，`0856c6b` 把 Submit 两个索引 mapping 的值从 2 槽结构改为 `uint256`），只能全新部署；core 无代理/升级机制，禁止把旧部署的存储状态迁移到新字节码。
 
 ## 本地回归
 
