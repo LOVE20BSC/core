@@ -14,7 +14,8 @@ import {LaunchInitParams, DistributorMode} from "../../src/interfaces/ILaunch.so
 import {ExecutorMode} from "../../src/interfaces/ISubmit.sol";
 import {ILOVE20Token} from "../../src/interfaces/ILOVE20Token.sol";
 import {ILaunch} from "../../src/interfaces/ILaunch.sol";
-import {IMintErrors, ProposalRewardStatus} from "../../src/interfaces/IMint.sol";
+import {IProposalExecutor} from "../../src/interfaces/IProposalExecutor.sol";
+import {IMint, IMintErrors, ProposalRewardStatus} from "../../src/interfaces/IMint.sol";
 
 interface TestVm {
     function prank(address) external;
@@ -245,6 +246,13 @@ contract MintRealIntegrationTest {
         , type(uint256).max);
     }
 
+    function _advanceToProposalRoundWithStake() internal returns (uint256 round) {
+        vm.roll(block.number + BLOCKS_PAST_ROUND0);
+        round = phase.currentPhase();
+        assertEq(round, 1, "proposal round");
+        _stakeLiquidityForMembers(STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER2);
+    }
+
     /// @notice Setup: Vote in a round
     function _voteInRound(uint256 /* round */, uint256 proposalId, uint256 votes1, uint256 votes2) internal {
         uint256[] memory proposalIds = new uint256[](1);
@@ -315,6 +323,409 @@ contract MintRealIntegrationTest {
 
     function assertEq(uint256 a, uint256 b, string memory message) internal pure {
         require(a == b, message);
+    }
+
+    function assertEq(address a, address b, string memory message) internal pure {
+        require(a == b, message);
+    }
+
+    function assertEq(bytes memory a, bytes memory b, string memory message) internal pure {
+        require(keccak256(a) == keccak256(b), message);
+    }
+
+    // ==================== Executor acceptance paths ====================
+
+    struct NoCallbackScenario {
+        uint256 round;
+        uint256 walletProposalId;
+        uint256 contractProposalId;
+        uint256 walletAmount;
+        uint256 contractAmount;
+        address walletExecutor;
+        address walletRecipient;
+        address contractRecipient;
+    }
+
+    function testRealIntegration_NoCallbackWalletAndContractExecutorsSettleDistinctRecipients() public {
+        NoCallbackScenario memory scenario;
+        scenario.walletExecutor = address(0xE0A1);
+        scenario.walletRecipient = address(0xE0A2);
+        scenario.contractRecipient = address(0xE0A3);
+        NoCallbackExecutor contractExecutor = new NoCallbackExecutor(address(mint));
+
+        _prepareNoCallbackScenario(contractExecutor, scenario);
+        vm.roll(block.number + BLOCKS_PER_ROUND);
+        _settleNoCallbackScenario(contractExecutor, scenario);
+    }
+
+    function _prepareNoCallbackScenario(
+        NoCallbackExecutor contractExecutor,
+        NoCallbackScenario memory scenario
+    ) internal {
+        scenario.round = _advanceToProposalRoundWithStake();
+
+        vm.prank(member1);
+        scenario.walletProposalId = submit.submitNewProposal(
+            address(token),
+            1,
+            ProposalBody({
+                title: "Wallet executor",
+                details: "",
+                executor: scenario.walletExecutor,
+                executorMode: ExecutorMode.NoCallback,
+                creationData: ""
+            }),
+            ""
+        );
+
+        vm.prank(member2);
+        scenario.contractProposalId = submit.submitNewProposal(
+            address(token),
+            2,
+            ProposalBody({
+                title: "Contract executor",
+                details: "",
+                executor: address(contractExecutor),
+                executorMode: ExecutorMode.NoCallback,
+                creationData: ""
+            }),
+            ""
+        );
+
+        uint256[] memory proposalIds = new uint256[](2);
+        proposalIds[0] = scenario.walletProposalId;
+        proposalIds[1] = scenario.contractProposalId;
+
+        uint256[] memory member1Votes = new uint256[](2);
+        member1Votes[0] = 60;
+        member1Votes[1] = 40;
+        vm.prank(member1);
+        vote.vote(address(token), 1, proposalIds, member1Votes, new bytes[](0));
+
+        uint256[] memory member2Votes = new uint256[](2);
+        member2Votes[0] = 40;
+        member2Votes[1] = 20;
+        vm.prank(member2);
+        vote.vote(address(token), 2, proposalIds, member2Votes, new bytes[](0));
+
+        assertEq(contractExecutor.callbackCount(), 0, "NoCallback must not enter executor hooks");
+        assertEq(
+            vote.voteAmountByProposalId(address(token), scenario.round, scenario.walletProposalId),
+            100,
+            "wallet proposal votes"
+        );
+        assertEq(
+            vote.voteAmountByProposalId(address(token), scenario.round, scenario.contractProposalId),
+            60,
+            "contract proposal votes"
+        );
+
+        (scenario.walletAmount,) =
+            mint.proposalRewardSettlement(address(token), scenario.round, scenario.walletProposalId);
+        (scenario.contractAmount,) =
+            mint.proposalRewardSettlement(address(token), scenario.round, scenario.contractProposalId);
+        assertTrue(scenario.walletAmount > 0, "wallet proposal reward");
+        assertTrue(scenario.contractAmount > 0, "contract proposal reward");
+    }
+
+    function _settleNoCallbackScenario(
+        NoCallbackExecutor contractExecutor,
+        NoCallbackScenario memory scenario
+    ) internal {
+        uint256 walletRecipientBalanceBefore = token.balanceOf(scenario.walletRecipient);
+        vm.prank(scenario.walletExecutor);
+        uint256 walletSettled = mint.mintProposalReward(
+            address(token),
+            scenario.round,
+            scenario.walletProposalId,
+            scenario.walletRecipient
+        );
+        assertEq(walletSettled, scenario.walletAmount, "wallet settlement amount");
+        assertEq(
+            token.balanceOf(scenario.walletRecipient) - walletRecipientBalanceBefore,
+            scenario.walletAmount,
+            "wallet recipient transfer"
+        );
+        assertEq(token.balanceOf(scenario.walletExecutor), 0, "wallet executor is not recipient");
+
+        uint256 contractRecipientBalanceBefore = token.balanceOf(scenario.contractRecipient);
+        uint256 contractSettled = contractExecutor.settle(
+            address(token),
+            scenario.round,
+            scenario.contractProposalId,
+            scenario.contractRecipient
+        );
+        assertEq(contractSettled, scenario.contractAmount, "contract settlement amount");
+        assertEq(
+            token.balanceOf(scenario.contractRecipient) - contractRecipientBalanceBefore,
+            scenario.contractAmount,
+            "contract recipient transfer"
+        );
+        assertEq(token.balanceOf(address(contractExecutor)), 0, "contract executor is not recipient");
+
+        (uint256 settledWalletAmount, ProposalRewardStatus walletStatus) =
+            mint.proposalRewardSettlement(address(token), scenario.round, scenario.walletProposalId);
+        (uint256 settledContractAmount, ProposalRewardStatus contractStatus) =
+            mint.proposalRewardSettlement(address(token), scenario.round, scenario.contractProposalId);
+        assertEq(settledWalletAmount, walletSettled, "wallet settled query amount");
+        assertEq(settledContractAmount, contractSettled, "contract settled query amount");
+        assertTrue(walletStatus == ProposalRewardStatus.Minted, "wallet proposal minted once");
+        assertTrue(contractStatus == ProposalRewardStatus.Minted, "contract proposal minted once");
+
+        uint256 supplyBeforeRepeat = token.totalSupply();
+        vm.prank(scenario.walletExecutor);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IMintErrors.ProposalRewardAlreadyMinted.selector,
+                address(token),
+                scenario.round,
+                scenario.walletProposalId
+            )
+        );
+        mint.mintProposalReward(
+            address(token),
+            scenario.round,
+            scenario.walletProposalId,
+            scenario.walletRecipient
+        );
+        assertEq(token.totalSupply(), supplyBeforeRepeat, "repeat settlement must not mint");
+    }
+
+    function testRealIntegration_CallbackExecutorReceivesCreateSubmitAndVoteCalls() public {
+        CallbackExecutor executor = new CallbackExecutor(address(mint));
+        (uint256 voteRound, uint256 proposalId) = _exerciseCallbackProtocol(executor);
+
+        (uint256 rewardAmount,) = mint.proposalRewardSettlement(address(token), voteRound, proposalId);
+        assertTrue(rewardAmount > 0, "callback proposal reward");
+        vm.roll(block.number + BLOCKS_PER_ROUND);
+
+        address recipient = address(0xE0B1);
+        uint256 balanceBefore = token.balanceOf(recipient);
+        uint256 settled = executor.settle(address(token), voteRound, proposalId, recipient);
+        assertEq(settled, rewardAmount, "callback executor settlement");
+        assertEq(token.balanceOf(recipient) - balanceBefore, settled, "callback recipient amount");
+        assertEq(token.balanceOf(address(executor)), 0, "callback executor is not recipient");
+    }
+
+    function _exerciseCallbackProtocol(CallbackExecutor executor)
+        internal
+        returns (uint256 voteRound, uint256 proposalId)
+    {
+        uint256 submitRound = _advanceToProposalRoundWithStake();
+        {
+            bytes memory creationData = hex"01020304";
+            bytes memory firstSubmitData = hex"111213";
+            vm.prank(member1);
+            proposalId = submit.submitNewProposal(
+                address(token),
+                1,
+                ProposalBody({
+                    title: "Callback executor",
+                    details: "real core callbacks",
+                    executor: address(executor),
+                    executorMode: ExecutorMode.Callback,
+                    creationData: creationData
+                }),
+                firstSubmitData
+            );
+
+            (address executorAddress, ExecutorMode executorMode) =
+                submit.proposalExecutor(address(token), proposalId);
+            assertEq(executorAddress, address(executor), "stored callback executor");
+            assertTrue(executorMode == ExecutorMode.Callback, "stored callback mode");
+
+            _assertCallbackCall(
+                executor.createdCall(),
+                address(submit),
+                address(token),
+                0,
+                proposalId,
+                0,
+                0,
+                creationData,
+                "create callback"
+            );
+            _assertCallbackCall(
+                executor.firstSubmittedCall(),
+                address(submit),
+                address(token),
+                submitRound,
+                proposalId,
+                1,
+                0,
+                firstSubmitData,
+                "first submit callback"
+            );
+
+            vm.roll(block.number + BLOCKS_PER_ROUND);
+            voteRound = phase.currentPhase();
+            bytes memory laterSubmitData = hex"212223";
+            vm.prank(member1);
+            submit.submit(address(token), 1, proposalId, laterSubmitData);
+            assertEq(executor.submitCallCount(), 2, "resubmit callback count");
+            _assertCallbackCall(
+                executor.latestSubmittedCall(),
+                address(submit),
+                address(token),
+                voteRound,
+                proposalId,
+                1,
+                0,
+                laterSubmitData,
+                "resubmit callback"
+            );
+        }
+
+        {
+            uint256[] memory proposalIds = new uint256[](1);
+            proposalIds[0] = proposalId;
+            uint256[] memory voteAmounts = new uint256[](1);
+            voteAmounts[0] = 100;
+            bytes[] memory voteData = new bytes[](1);
+            voteData[0] = hex"31323334";
+            vm.prank(member1);
+            vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+
+            _assertCallbackCall(
+                executor.votedCall(),
+                address(vote),
+                address(token),
+                voteRound,
+                proposalId,
+                1,
+                100,
+                voteData[0],
+                "vote callback"
+            );
+        }
+        assertEq(executor.createCallCount(), 1, "one create callback");
+        assertEq(executor.voteCallCount(), 1, "one vote callback");
+    }
+
+    function testRealIntegration_CreateCallbackFailureRollsBackProposal() public {
+        uint256 round = _advanceToProposalRoundWithStake();
+        CallbackExecutor executor = new CallbackExecutor(address(mint));
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.Create);
+
+        ProposalBody memory body = ProposalBody({
+            title: "Rejected create",
+            details: "",
+            executor: address(executor),
+            executorMode: ExecutorMode.Callback,
+            creationData: hex"01"
+        });
+        vm.prank(member1);
+        vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.CreateCallbackRejected.selector));
+        submit.submitNewProposal(address(token), 1, body, hex"02");
+
+        (, uint256 proposalCount) = submit.proposalIds(address(token), 0, 0, false);
+        assertEq(proposalCount, 0, "failed create leaves no proposal");
+        assertEq(executor.createCallCount(), 0, "failed create leaves no callback state");
+        assertTrue(!submit.isSubmitted(address(token), round, 1), "failed create leaves no submission");
+
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
+        vm.prank(member1);
+        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"02");
+        assertEq(proposalId, 1, "create retry uses rolled-back id and quota");
+        assertEq(executor.createCallCount(), 1, "retry reaches create callback");
+    }
+
+    function testRealIntegration_SubmitCallbackFailureRollsBackProposal() public {
+        uint256 round = _advanceToProposalRoundWithStake();
+        CallbackExecutor executor = new CallbackExecutor(address(mint));
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.Submit);
+
+        ProposalBody memory body = ProposalBody({
+            title: "Rejected submit",
+            details: "",
+            executor: address(executor),
+            executorMode: ExecutorMode.Callback,
+            creationData: hex"03"
+        });
+        vm.prank(member1);
+        vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.SubmitCallbackRejected.selector));
+        submit.submitNewProposal(address(token), 1, body, hex"04");
+
+        (, uint256 proposalCount) = submit.proposalIds(address(token), 0, 0, false);
+        assertEq(proposalCount, 0, "failed submit leaves no proposal");
+        assertEq(executor.createCallCount(), 0, "failed submit rolls back create state");
+        assertEq(executor.submitCallCount(), 0, "failed submit leaves no submit state");
+        assertTrue(!submit.isSubmitted(address(token), round, 1), "failed submit leaves no record");
+
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
+        vm.prank(member1);
+        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"04");
+        assertEq(proposalId, 1, "submit retry uses rolled-back id and quota");
+    }
+
+    function testRealIntegration_VoteCallbackFailureRollsBackVoteAndReservation() public {
+        uint256 round = _advanceToProposalRoundWithStake();
+        CallbackExecutor executor = new CallbackExecutor(address(mint));
+
+        vm.prank(member1);
+        uint256 proposalId = submit.submitNewProposal(
+            address(token),
+            1,
+            ProposalBody({
+                title: "Rejected vote",
+                details: "",
+                executor: address(executor),
+                executorMode: ExecutorMode.Callback,
+                creationData: ""
+            }),
+            ""
+        );
+
+        uint256[] memory proposalIds = new uint256[](1);
+        proposalIds[0] = proposalId;
+        uint256[] memory voteAmounts = new uint256[](1);
+        voteAmounts[0] = 100;
+        bytes[] memory voteData = new bytes[](1);
+        voteData[0] = hex"05";
+
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.Vote);
+        vm.prank(member1);
+        vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.VoteCallbackRejected.selector));
+        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+
+        assertEq(vote.totalVoteAmount(address(token), round), 0, "failed vote total rolled back");
+        assertEq(
+            vote.voteAmountByProposalId(address(token), round, proposalId),
+            0,
+            "failed proposal vote rolled back"
+        );
+        (, uint256 votedCount) = vote.votedProposalIds(address(token), round, 0, 0, false);
+        assertEq(votedCount, 0, "failed vote list rolled back");
+        assertEq(mint.totalRewardReserved(address(token)), 0, "failed vote reservation rolled back");
+        assertEq(mint.proposalReward(address(token), round), 0, "failed vote pool rolled back");
+        assertEq(executor.voteCallCount(), 0, "failed vote callback state rolled back");
+
+        executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
+        vm.prank(member1);
+        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+        assertEq(vote.totalVoteAmount(address(token), round), 100, "vote retry succeeds");
+        assertEq(executor.voteCallCount(), 1, "vote retry reaches callback");
+        assertTrue(mint.totalRewardReserved(address(token)) > 0, "vote retry reserves reward");
+    }
+
+    function _assertCallbackCall(
+        CallbackExecutor.CallObservation memory call,
+        address expectedCaller,
+        address expectedToken,
+        uint256 expectedRound,
+        uint256 expectedProposalId,
+        uint256 expectedMemberId,
+        uint256 expectedAmount,
+        bytes memory expectedData,
+        string memory message
+    ) internal pure {
+        assertEq(call.caller, expectedCaller, string.concat(message, " caller"));
+        assertEq(call.tokenAddress, expectedToken, string.concat(message, " token"));
+        assertEq(call.round, expectedRound, string.concat(message, " round"));
+        assertEq(call.proposalId, expectedProposalId, string.concat(message, " proposal id"));
+        assertEq(call.memberId, expectedMemberId, string.concat(message, " member id"));
+        assertEq(call.amount, expectedAmount, string.concat(message, " amount"));
+        assertEq(call.data, expectedData, string.concat(message, " data"));
     }
 
     // ==================== Test 1: Full Governance Flow ====================
@@ -1549,6 +1960,167 @@ contract MintRealIntegrationTest {
         submit.submit(address(token), 1, proposalId, "");
 
         assertTrue(submit.isSubmitted(address(token), 3, proposalId), "Proposal must be submitted in round 3");
+    }
+}
+
+contract NoCallbackExecutor is IProposalExecutor {
+    IMint private immutable _mint;
+    uint256 public callbackCount;
+
+    constructor(address mintAddress) {
+        _mint = IMint(mintAddress);
+    }
+
+    function settle(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId,
+        address recipient
+    ) external returns (uint256 amount) {
+        return _mint.mintProposalReward(tokenAddress, round, proposalId, recipient);
+    }
+
+    function onProposalCreated(address, uint256, bytes calldata) external {
+        callbackCount += 1;
+    }
+
+    function onProposalSubmitted(address, uint256, uint256, uint256, bytes calldata) external {
+        callbackCount += 1;
+    }
+
+    function onProposalVoted(address, uint256, uint256, uint256, uint256, bytes calldata) external {
+        callbackCount += 1;
+    }
+}
+
+contract CallbackExecutor is IProposalExecutor {
+    enum FailurePoint {
+        None,
+        Create,
+        Submit,
+        Vote
+    }
+
+    struct CallObservation {
+        address caller;
+        address tokenAddress;
+        uint256 round;
+        uint256 proposalId;
+        uint256 memberId;
+        uint256 amount;
+        bytes data;
+    }
+
+    error CreateCallbackRejected();
+    error SubmitCallbackRejected();
+    error VoteCallbackRejected();
+
+    IMint private immutable _mint;
+    FailurePoint private _failurePoint;
+
+    uint256 public createCallCount;
+    uint256 public submitCallCount;
+    uint256 public voteCallCount;
+
+    CallObservation private _createdCall;
+    CallObservation private _firstSubmittedCall;
+    CallObservation private _latestSubmittedCall;
+    CallObservation private _votedCall;
+
+    constructor(address mintAddress) {
+        _mint = IMint(mintAddress);
+    }
+
+    function setFailurePoint(FailurePoint failurePoint) external {
+        _failurePoint = failurePoint;
+    }
+
+    function settle(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId,
+        address recipient
+    ) external returns (uint256 amount) {
+        return _mint.mintProposalReward(tokenAddress, round, proposalId, recipient);
+    }
+
+    function createdCall() external view returns (CallObservation memory) {
+        return _createdCall;
+    }
+
+    function firstSubmittedCall() external view returns (CallObservation memory) {
+        return _firstSubmittedCall;
+    }
+
+    function latestSubmittedCall() external view returns (CallObservation memory) {
+        return _latestSubmittedCall;
+    }
+
+    function votedCall() external view returns (CallObservation memory) {
+        return _votedCall;
+    }
+
+    function onProposalCreated(
+        address tokenAddress,
+        uint256 proposalId,
+        bytes calldata creationData
+    ) external {
+        createCallCount += 1;
+        _createdCall = CallObservation({
+            caller: msg.sender,
+            tokenAddress: tokenAddress,
+            round: 0,
+            proposalId: proposalId,
+            memberId: 0,
+            amount: 0,
+            data: creationData
+        });
+        if (_failurePoint == FailurePoint.Create) revert CreateCallbackRejected();
+    }
+
+    function onProposalSubmitted(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId,
+        uint256 submitterId,
+        bytes calldata submitData
+    ) external {
+        CallObservation memory call = CallObservation({
+            caller: msg.sender,
+            tokenAddress: tokenAddress,
+            round: round,
+            proposalId: proposalId,
+            memberId: submitterId,
+            amount: 0,
+            data: submitData
+        });
+        submitCallCount += 1;
+        if (submitCallCount == 1) {
+            _firstSubmittedCall = call;
+        }
+        _latestSubmittedCall = call;
+        if (_failurePoint == FailurePoint.Submit) revert SubmitCallbackRejected();
+    }
+
+    function onProposalVoted(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId,
+        uint256 voterId,
+        uint256 voteAmount,
+        bytes calldata voteData
+    ) external {
+        voteCallCount += 1;
+        _votedCall = CallObservation({
+            caller: msg.sender,
+            tokenAddress: tokenAddress,
+            round: round,
+            proposalId: proposalId,
+            memberId: voterId,
+            amount: voteAmount,
+            data: voteData
+        });
+        if (_failurePoint == FailurePoint.Vote) revert VoteCallbackRejected();
     }
 }
 
