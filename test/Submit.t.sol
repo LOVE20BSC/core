@@ -5,7 +5,7 @@ import {Submit} from "../src/Submit.sol";
 import {Phase} from "../src/Phase.sol";
 import {IPhase} from "../src/interfaces/IPhase.sol";
 import {IStakeErrors} from "../src/interfaces/IStake.sol";
-import {ISubmitErrors, ProposalBody, ProposalInfo, SubmitInfo, TargetMode} from "../src/interfaces/ISubmit.sol";
+import {ISubmitErrors, ProposalBody, ProposalInfo, SubmitInfo, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 
 interface SubmitVm {
     struct Log {
@@ -94,7 +94,7 @@ contract MockMemberNFT {
     }
 }
 
-contract MockTarget {
+contract MockExecutor {
     error SubmissionRejected();
 
     uint256 public lastCreatedProposalId;
@@ -135,10 +135,10 @@ contract MockTarget {
     }
 }
 
-/// @notice Malicious target: burns every unit of gas its create callback receives.
+/// @notice Malicious executor: burns every unit of gas its create callback receives.
 /// @dev Load-bearing: the outer call can only fail. Without a callback the same call succeeds,
 ///      so this fixture proves the callback (not the setup) is what reverts the whole call.
-contract GasBurningTarget {
+contract GasBurningExecutor {
     uint256 public spinSeed;
 
     function onProposalCreated(address, uint256, bytes calldata) external {
@@ -152,9 +152,9 @@ contract GasBurningTarget {
     function onProposalVoted(address, uint256, uint256, uint256, uint256, bytes calldata) external {}
 }
 
-/// @notice Target that owns a member and re-enters `Submit.submit` from its create callback.
+/// @notice Executor that owns a member and re-enters `Submit.submit` from its create callback.
 /// @dev Load-bearing: it owns `MEMBER_ID`, so the re-entry passes the owner gate and reaches the
-///      round-quota check; a target without the member would only prove the owner gate.
+///      round-quota check; an executor without the member would only prove the owner gate.
 contract ReenteringSubmitter {
     Submit public immutable SUBMIT;
     address public immutable TOKEN;
@@ -307,8 +307,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test Proposal",
             details: "Detailed description",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -317,67 +317,67 @@ contract SubmitTest {
     }
 
     function testSubmitNewProposalWithCallback() external {
-        MockTarget target = new MockTarget();
+        MockExecutor executor = new MockExecutor();
         ProposalBody memory body = ProposalBody({
             title: "Callback Proposal",
             details: "With callback",
-            target: address(target),
-            targetMode: TargetMode.Callback,
+            executor: address(executor),
+            executorMode: ExecutorMode.Callback,
             creationData: hex"010203"
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, hex"04");
-        require(target.lastCreatedProposalId() == proposalId, "callback not called on create");
-        require(target.lastSubmittedProposalId() == proposalId, "callback not called on submit");
-        require(target.lastSubmitterId() == 1, "wrong submitter in callback");
-        require(target.lastSubmittedRound() == 1, "wrong first submission round");
-        require(keccak256(target.lastCreationData()) == keccak256(hex"010203"), "creation data");
-        require(keccak256(target.lastSubmitData()) == keccak256(hex"04"), "first submission data");
+        require(executor.lastCreatedProposalId() == proposalId, "callback not called on create");
+        require(executor.lastSubmittedProposalId() == proposalId, "callback not called on submit");
+        require(executor.lastSubmitterId() == 1, "wrong submitter in callback");
+        require(executor.lastSubmittedRound() == 1, "wrong first submission round");
+        require(keccak256(executor.lastCreationData()) == keccak256(hex"010203"), "creation data");
+        require(keccak256(executor.lastSubmitData()) == keccak256(hex"04"), "first submission data");
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
         vm.prank(ALICE);
         submit.submit(TOKEN, 2, proposalId, hex"050607");
-        require(target.lastSubmittedRound() == 2, "wrong later submission round");
-        require(target.lastSubmitterId() == 2, "wrong later submitter");
-        require(keccak256(target.lastCreationData()) == keccak256(hex"010203"), "original creation data");
-        require(keccak256(target.lastSubmitData()) == keccak256(hex"050607"), "later submission data");
+        require(executor.lastSubmittedRound() == 2, "wrong later submission round");
+        require(executor.lastSubmitterId() == 2, "wrong later submitter");
+        require(keccak256(executor.lastCreationData()) == keccak256(hex"010203"), "original creation data");
+        require(keccak256(executor.lastSubmitData()) == keccak256(hex"050607"), "later submission data");
     }
 
     function testSubmissionCallbackFailureRollsBackNewProposalAndRoundSlot() external {
-        MockTarget target = new MockTarget();
-        target.setRejectSubmission(true);
-        ProposalBody memory body = ProposalBody("Callback", "", address(target), TargetMode.Callback, hex"01");
+        MockExecutor executor = new MockExecutor();
+        executor.setRejectSubmission(true);
+        ProposalBody memory body = ProposalBody("Callback", "", address(executor), ExecutorMode.Callback, hex"01");
 
-        vm.expectRevert(abi.encodeWithSelector(MockTarget.SubmissionRejected.selector));
+        vm.expectRevert(abi.encodeWithSelector(MockExecutor.SubmissionRejected.selector));
         submit.submitNewProposal(TOKEN, 1, body, hex"02");
         (, uint256 totalCount) = submit.proposalIds(TOKEN, 0, 0, false);
-        require(totalCount == 0 && target.lastCreatedProposalId() == 0, "creation rolled back");
+        require(totalCount == 0 && executor.lastCreatedProposalId() == 0, "creation rolled back");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == 0, "submission rolled back");
 
-        target.setRejectSubmission(false);
+        executor.setRejectSubmission(false);
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
-        require(proposalId == 1 && target.lastSubmittedRound() == 1, "first submission retried");
-        require(target.lastSubmitData().length == 0, "empty submission still called");
+        require(proposalId == 1 && executor.lastSubmittedRound() == 1, "first submission retried");
+        require(executor.lastSubmitData().length == 0, "empty submission still called");
 
         vm.roll(200);
-        target.setRejectSubmission(true);
-        vm.expectRevert(abi.encodeWithSelector(MockTarget.SubmissionRejected.selector));
+        executor.setRejectSubmission(true);
+        vm.expectRevert(abi.encodeWithSelector(MockExecutor.SubmissionRejected.selector));
         submit.submit(TOKEN, 1, proposalId, hex"03");
         require(!submit.isSubmitted(TOKEN, 2, proposalId), "later submission rolled back");
         require(submit.isSubmitted(TOKEN, 1, proposalId), "original submission preserved");
     }
 
-    function testGasBurningTargetRevertsTheWholeCallAndLeavesNoState() external {
-        GasBurningTarget target = new GasBurningTarget();
+    function testGasBurningExecutorRevertsTheWholeCallAndLeavesNoState() external {
+        GasBurningExecutor executor = new GasBurningExecutor();
         stake.setGovPower(TOKEN, 2, 100);
         stake.setGovPower(TOKEN, 3, 100);
 
-        // Control: the same target address without a callback must succeed under the same budget.
+        // Control: the same executor address without a callback must succeed under the same budget.
         ProposalBody memory controlBody = ProposalBody({
             title: "Control",
-            details: "No callback, so the target is never entered",
-            target: address(target),
-            targetMode: TargetMode.NoCallback,
+            details: "No callback, so the executor is never entered",
+            executor: address(executor),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         vm.prank(ALICE);
@@ -387,8 +387,8 @@ contract SubmitTest {
         ProposalBody memory bombBody = ProposalBody({
             title: "Bomb",
             details: "The create callback burns everything it is given",
-            target: address(target),
-            targetMode: TargetMode.Callback,
+            executor: address(executor),
+            executorMode: ExecutorMode.Callback,
             creationData: ""
         });
         vm.prank(BOB);
@@ -403,20 +403,20 @@ contract SubmitTest {
         require(!submit.isSubmitted(TOKEN, 1, controlId + 1), "no submit record survives");
     }
 
-    function testTargetCannotReenterSubmitForTheSameMemberInTheRound() external {
-        // Round 1: member 2 (ALICE) creates the proposal the re-entry will target.
+    function testExecutorCannotReenterSubmitForTheSameMemberInTheRound() external {
+        // Round 1: member 2 (ALICE) creates the proposal the re-entry will use.
         stake.setGovPower(TOKEN, 2, 100);
         ProposalBody memory seedBody = ProposalBody({
             title: "Seed",
             details: "Created in round 1 by another member",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         vm.prank(ALICE);
         uint256 seedProposalId = submit.submitNewProposal(TOKEN, 2, seedBody, "");
 
-        // Round 2: member 1 belongs to the re-entering target, so the re-entry clears the owner gate.
+        // Round 2: member 1 belongs to the re-entering executor, so the re-entry clears the owner gate.
         vm.roll(200);
         require(phase.currentPhase() == 2, "fixture moved to round 2");
         ReenteringSubmitter reentering = new ReenteringSubmitter(address(submit), TOKEN, 1, seedProposalId);
@@ -426,8 +426,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Re-entry",
             details: "Its create callback re-enters submit for the seed proposal",
-            target: address(reentering),
-            targetMode: TargetMode.Callback,
+            executor: address(reentering),
+            executorMode: ExecutorMode.Callback,
             creationData: ""
         });
         uint256 proposalId = reentering.submitNewProposal(body);
@@ -448,8 +448,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.TitleEmpty.selector);
@@ -459,30 +459,30 @@ contract SubmitTest {
         require(!ok && keccak256(data) == keccak256(expected), "should reject empty title");
     }
 
-    function testSubmitNewProposalRejectsZeroTarget() external {
+    function testSubmitNewProposalRejectsZeroExecutor() external {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroTargetAddress.selector);
+        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroExecutorAddress.selector);
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
         );
-        require(!ok && keccak256(data) == keccak256(expected), "should reject zero target");
+        require(!ok && keccak256(data) == keccak256(expected), "should reject zero executor");
     }
 
     function testSubmitNewProposalRejectsCallbackToEOA() external {
         ProposalBody memory body = ProposalBody({
             title: "Bad Callback",
-            details: "EOA target",
-            target: address(0x1),
-            targetMode: TargetMode.Callback,
+            details: "EOA executor",
+            executor: address(0x1),
+            executorMode: ExecutorMode.Callback,
             creationData: ""
         });
-        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.CallbackTargetNotContract.selector, address(0x1));
+        bytes memory expected = abi.encodeWithSelector(ISubmitErrors.CallbackExecutorNotContract.selector, address(0x1));
         (bool ok, bytes memory data) = address(submit).call(
             abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
         );
@@ -493,8 +493,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
@@ -509,8 +509,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         bytes memory expected =
@@ -525,8 +525,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "",
             details: "",
-            target: address(0),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
@@ -541,8 +541,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "",
             details: "",
-            target: address(0),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.TitleEmpty.selector);
@@ -564,8 +564,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         submit.submitNewProposal(TOKEN, 1, body, "");
@@ -582,10 +582,10 @@ contract SubmitTest {
     // ============ Proposal Submission Tests ============
 
     function testOneBasedProposalIdsAcrossCreateReadAndResubmit() external {
-        MockTarget target = new MockTarget();
-        ProposalBody memory body = ProposalBody("first", "", address(target), TargetMode.Callback, "");
+        MockExecutor executor = new MockExecutor();
+        ProposalBody memory body = ProposalBody("first", "", address(executor), ExecutorMode.Callback, "");
         require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "first id");
-        require(target.lastCreatedProposalId() == 1 && target.lastSubmittedProposalId() == 1, "first callbacks");
+        require(executor.lastCreatedProposalId() == 1 && executor.lastSubmittedProposalId() == 1, "first callbacks");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == 1, "submitted member");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 2) == 0, "absent member");
         require(!submit.isSubmitted(TOKEN, 1, 0) && submit.submitterIdByProposalId(TOKEN, 1, 0) == 0, "zero sentinel");
@@ -595,11 +595,11 @@ contract SubmitTest {
         memberNFT.setOwner(2, address(this));
         body.title = "second";
         require(submit.submitNewProposal(TOKEN, 2, body, "") == 2, "next id");
-        require(target.lastCreatedProposalId() == 2 && target.lastSubmittedProposalId() == 2, "last callbacks");
+        require(executor.lastCreatedProposalId() == 2 && executor.lastSubmittedProposalId() == 2, "last callbacks");
 
         vm.roll(300);
         submit.submit(TOKEN, 1, 1, "");
-        require(target.lastCreatedProposalId() == 2 && target.lastSubmittedProposalId() == 1, "resubmit callback");
+        require(executor.lastCreatedProposalId() == 2 && executor.lastSubmittedProposalId() == 1, "resubmit callback");
         require(submit.proposalIdBySubmitterId(TOKEN, 3, 1) == 1, "resubmit lookup");
         require(submit.submitterIdByProposalId(TOKEN, 3, 1) == 1, "reverse lookup");
 
@@ -625,31 +625,31 @@ contract SubmitTest {
         }
     }
 
-    function testProposalTargetMatchesTheRecordAndRejectsUnassignedIds() external {
-        MockTarget target = new MockTarget();
-        ProposalBody memory body = ProposalBody("first", "", address(target), TargetMode.Callback, "");
+    function testProposalExecutorMatchesTheRecordAndRejectsUnassignedIds() external {
+        MockExecutor executor = new MockExecutor();
+        ProposalBody memory body = ProposalBody("first", "", address(executor), ExecutorMode.Callback, "");
         require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "first id");
 
-        (address stored, TargetMode mode) = submit.proposalTarget(TOKEN, 1);
-        require(stored == address(target) && mode == TargetMode.Callback, "callback target");
+        (address stored, ExecutorMode mode) = submit.proposalExecutor(TOKEN, 1);
+        require(stored == address(executor) && mode == ExecutorMode.Callback, "callback executor");
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         ProposalBody memory noCallback =
-            ProposalBody("second", "", address(0xE1E1), TargetMode.NoCallback, "");
+            ProposalBody("second", "", address(0xE1E1), ExecutorMode.NoCallback, "");
         require(submit.submitNewProposal(TOKEN, 2, noCallback, "") == 2, "next id");
-        (stored, mode) = submit.proposalTarget(TOKEN, 2);
-        require(stored == address(0xE1E1) && mode == TargetMode.NoCallback, "no callback target");
+        (stored, mode) = submit.proposalExecutor(TOKEN, 2);
+        require(stored == address(0xE1E1) && mode == ExecutorMode.NoCallback, "no callback executor");
 
         uint256[] memory ids = new uint256[](2);
         ids[0] = 2;
         ids[1] = 1;
         ProposalInfo[] memory infos = submit.proposalInfosByProposalIds(TOKEN, ids);
         for (uint256 i = 0; i < ids.length; i++) {
-            (address fromRecord, TargetMode modeFromRecord) = submit.proposalTarget(TOKEN, ids[i]);
-            require(fromRecord == infos[i].body.target, "target agrees with the record");
-            require(modeFromRecord == infos[i].body.targetMode, "mode agrees with the record");
+            (address fromRecord, ExecutorMode modeFromRecord) = submit.proposalExecutor(TOKEN, ids[i]);
+            require(fromRecord == infos[i].body.executor, "executor agrees with the record");
+            require(modeFromRecord == infos[i].body.executorMode, "mode agrees with the record");
         }
 
         uint256[3] memory missing;
@@ -658,8 +658,8 @@ contract SubmitTest {
         missing[2] = type(uint256).max;
         for (uint256 i = 0; i < missing.length; i++) {
             bytes32 expected = keccak256(abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, missing[i]));
-            (bool ok, bytes memory data) = address(submit).call(abi.encodeCall(submit.proposalTarget, (TOKEN, missing[i])));
-            require(!ok && keccak256(data) == expected, "missing target");
+            (bool ok, bytes memory data) = address(submit).call(abi.encodeCall(submit.proposalExecutor, (TOKEN, missing[i])));
+            require(!ok && keccak256(data) == expected, "missing executor");
         }
     }
 
@@ -668,8 +668,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -695,8 +695,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -737,8 +737,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -758,8 +758,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "First",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         submit.submitNewProposal(TOKEN, 1, body, "");
@@ -791,8 +791,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -809,8 +809,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -827,7 +827,7 @@ contract SubmitTest {
 
     function testSubmitRejectsWhenCommunityHasZeroTotalGovPower() external {
         stake.setTotalGovPower(TOKEN, 0);
-        ProposalBody memory body = ProposalBody("Test", "Details", address(0x1), TargetMode.NoCallback, "");
+        ProposalBody memory body = ProposalBody("Test", "Details", address(0x1), ExecutorMode.NoCallback, "");
 
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroTotalGovPower.selector, TOKEN);
         (bool ok, bytes memory data) = address(submit).call(
@@ -843,8 +843,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Proposal",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -882,8 +882,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Proposal",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -910,8 +910,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Proposal",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -930,23 +930,23 @@ contract SubmitTest {
         require(infos[0].submitterId == 2 && infos[1].submitterId == 1, "wrong reverse order");
     }
 
-    function testProposalAndSubmitPaginationByTarget() external {
-        MockTarget targetA = new MockTarget();
-        address targetB = address(0xBEEF01);
+    function testProposalAndSubmitPaginationByExecutor() external {
+        MockExecutor executorA = new MockExecutor();
+        address executorB = address(0xBEEF01);
         stake.setGovPower(TOKEN, 2, 100);
         stake.setGovPower(TOKEN, 3, 100);
         ProposalBody memory bodyA = ProposalBody({
-            title: "Target A callback",
+            title: "Executor A callback",
             details: "",
-            target: address(targetA),
-            targetMode: TargetMode.Callback,
+            executor: address(executorA),
+            executorMode: ExecutorMode.Callback,
             creationData: ""
         });
         ProposalBody memory bodyB = ProposalBody({
-            title: "Target B",
+            title: "Executor B",
             details: "",
-            target: targetB,
-            targetMode: TargetMode.NoCallback,
+            executor: executorB,
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -954,13 +954,13 @@ contract SubmitTest {
         vm.prank(ALICE);
         uint256 proposalB = submit.submitNewProposal(TOKEN, 2, bodyB, "");
 
-        bodyA.title = "Target A without callback";
-        bodyA.targetMode = TargetMode.NoCallback;
+        bodyA.title = "Executor A without callback";
+        bodyA.executorMode = ExecutorMode.NoCallback;
         vm.prank(BOB);
         uint256 proposalA2 = submit.submitNewProposal(TOKEN, 3, bodyA, "");
 
         vm.roll(200);
-        bodyA.title = "Target A later";
+        bodyA.title = "Executor A later";
         uint256 proposalA3 = submit.submitNewProposal(TOKEN, 1, bodyA, "");
         vm.prank(ALICE);
         submit.submit(TOKEN, 2, proposalA2, "");
@@ -968,47 +968,47 @@ contract SubmitTest {
         submit.submit(TOKEN, 3, proposalB, "");
 
         (uint256[] memory ids, uint256 totalCount) =
-            submit.proposalIdsByTarget(TOKEN, address(targetA), 0, 2, false);
-        require(totalCount == 3 && ids.length == 2, "target proposal count and page size");
-        require(ids[0] == proposalA1 && ids[1] == proposalA2, "target proposal page");
+            submit.proposalIdsByExecutor(TOKEN, address(executorA), 0, 2, false);
+        require(totalCount == 3 && ids.length == 2, "executor proposal count and page size");
+        require(ids[0] == proposalA1 && ids[1] == proposalA2, "executor proposal page");
 
-        (ids, totalCount) = submit.proposalIdsByTarget(TOKEN, address(targetA), 2, 2, false);
-        require(totalCount == 3 && ids.length == 1 && ids[0] == proposalA3, "target proposal last page");
+        (ids, totalCount) = submit.proposalIdsByExecutor(TOKEN, address(executorA), 2, 2, false);
+        require(totalCount == 3 && ids.length == 1 && ids[0] == proposalA3, "executor proposal last page");
 
-        (ids, totalCount) = submit.proposalIdsByTarget(TOKEN, address(targetA), 0, 3, true);
-        require(totalCount == 3 && ids[0] == proposalA3 && ids[2] == proposalA1, "target proposal reverse order");
+        (ids, totalCount) = submit.proposalIdsByExecutor(TOKEN, address(executorA), 0, 3, true);
+        require(totalCount == 3 && ids[0] == proposalA3 && ids[2] == proposalA1, "executor proposal reverse order");
 
-        (ids, totalCount) = submit.proposalIdsByAuthorByTarget(TOKEN, 1, address(targetA), 0, 10, false);
-        require(totalCount == 2 && ids[0] == proposalA1 && ids[1] == proposalA3, "author and target index");
+        (ids, totalCount) = submit.proposalIdsByAuthorByExecutor(TOKEN, 1, address(executorA), 0, 10, false);
+        require(totalCount == 2 && ids[0] == proposalA1 && ids[1] == proposalA3, "author and executor index");
 
-        (ids, totalCount) = submit.proposalIdsByAuthorByTarget(TOKEN, 1, targetB, 0, 10, false);
-        require(totalCount == 0 && ids.length == 0, "author with another target");
+        (ids, totalCount) = submit.proposalIdsByAuthorByExecutor(TOKEN, 1, executorB, 0, 10, false);
+        require(totalCount == 0 && ids.length == 0, "author with another executor");
 
         (SubmitInfo[] memory infos, uint256 submitCount) =
-            submit.submitInfosByTarget(TOKEN, 2, address(targetA), 0, 1, false);
-        require(submitCount == 2 && infos.length == 1, "target submissions and page size");
-        require(infos[0].submitterId == 1 && infos[0].proposalId == proposalA3, "first target submission");
+            submit.submitInfosByExecutor(TOKEN, 2, address(executorA), 0, 1, false);
+        require(submitCount == 2 && infos.length == 1, "executor submissions and page size");
+        require(infos[0].submitterId == 1 && infos[0].proposalId == proposalA3, "first executor submission");
 
-        (infos, submitCount) = submit.submitInfosByTarget(TOKEN, 2, address(targetA), 1, 2, false);
-        require(submitCount == 2 && infos.length == 1, "target submission last page");
-        require(infos[0].submitterId == 2 && infos[0].proposalId == proposalA2, "second target submission");
+        (infos, submitCount) = submit.submitInfosByExecutor(TOKEN, 2, address(executorA), 1, 2, false);
+        require(submitCount == 2 && infos.length == 1, "executor submission last page");
+        require(infos[0].submitterId == 2 && infos[0].proposalId == proposalA2, "second executor submission");
 
-        (infos, submitCount) = submit.submitInfosByTarget(TOKEN, 2, address(targetA), 0, 2, true);
+        (infos, submitCount) = submit.submitInfosByExecutor(TOKEN, 2, address(executorA), 0, 2, true);
         require(
             submitCount == 2 && infos[0].proposalId == proposalA2 && infos[1].proposalId == proposalA3,
-            "target submission reverse order"
+            "executor submission reverse order"
         );
 
-        (infos, submitCount) = submit.submitInfosByTarget(TOKEN, 2, targetB, 0, 10, false);
-        require(submitCount == 1 && infos.length == 1 && infos[0].proposalId == proposalB, "other target submission");
+        (infos, submitCount) = submit.submitInfosByExecutor(TOKEN, 2, executorB, 0, 10, false);
+        require(submitCount == 1 && infos.length == 1 && infos[0].proposalId == proposalB, "other executor submission");
     }
 
     function testLookupMappings() external {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 submitterId = 2;
@@ -1033,8 +1033,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Token1 Proposal",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1061,7 +1061,7 @@ contract SubmitTest {
     // ============ Phase Integration Tests ============
 
     function testSubmitUsesSharedPhaseAfterCalibration() external {
-        ProposalBody memory body = ProposalBody("first", "", address(0x1), TargetMode.NoCallback, "");
+        ProposalBody memory body = ProposalBody("first", "", address(0x1), ExecutorMode.NoCallback, "");
         uint256 id = submit.submitNewProposal(TOKEN, 1, body, "");
         vm.roll(201);
         vm.warp(1505);
@@ -1090,8 +1090,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "First",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1109,8 +1109,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Proposal",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1127,8 +1127,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -1147,8 +1147,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -1167,9 +1167,9 @@ contract SubmitTest {
         largeData[959] = 0x01;
         ProposalBody memory body = ProposalBody({
             title: "Large Data Proposal",
-            details: "With large target data",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            details: "With large executor data",
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: largeData
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -1186,8 +1186,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: longTitle,
             details: longDetails,
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
@@ -1207,8 +1207,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1223,8 +1223,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1237,7 +1237,7 @@ contract SubmitTest {
     // ============ Boundary Value Tests ============
 
     function testSubmissionLimitPerTokenAndRound() external {
-        ProposalBody memory body = ProposalBody("Proposal", "", address(0x1), TargetMode.NoCallback, "");
+        ProposalBody memory body = ProposalBody("Proposal", "", address(0x1), ExecutorMode.NoCallback, "");
         uint256 oldProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
         vm.roll(200);
 
@@ -1318,8 +1318,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "Test",
             details: "Details",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
 
@@ -1341,13 +1341,13 @@ contract SubmitTest {
     // ============ Event and Bounds Tests ============
 
     function testProposalCreatedCarriesCreationData() external {
-        MockTarget target = new MockTarget();
+        MockExecutor executor = new MockExecutor();
         bytes memory creationData = hex"010203";
         ProposalBody memory body = ProposalBody({
             title: "Test Proposal",
             details: "Detailed description",
-            target: address(target),
-            targetMode: TargetMode.Callback,
+            executor: address(executor),
+            executorMode: ExecutorMode.Callback,
             creationData: creationData
         });
 
@@ -1369,16 +1369,16 @@ contract SubmitTest {
             require(logs[i].topics[2] == bytes32(proposalId), "event proposal id");
             require(logs[i].topics[3] == bytes32(uint256(1)), "event author");
             (
-                address targetAddress,
-                uint8 targetMode,
+                address executorAddress,
+                uint8 executorMode,
                 bytes memory emittedCreationData,
                 string memory title,
                 string memory details
             ) = abi.decode(logs[i].data, (address, uint8, bytes, string, string));
             require(keccak256(bytes(title)) == keccak256("Test Proposal"), "event title");
             require(keccak256(bytes(details)) == keccak256("Detailed description"), "event details");
-            require(targetAddress == address(target), "event target");
-            require(targetMode == uint8(TargetMode.Callback), "event target mode");
+            require(executorAddress == address(executor), "event executor");
+            require(executorMode == uint8(ExecutorMode.Callback), "event executor mode");
             require(keccak256(emittedCreationData) == keccak256(creationData), "event creation data");
             found = true;
         }
@@ -1389,8 +1389,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: _repeat("T", 1025),
             details: "",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         _expectSubmitRevert(
@@ -1426,8 +1426,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: "t",
             details: "",
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: data
         });
         _expectSubmitRevert(
@@ -1441,8 +1441,8 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody({
             title: _repeat("T", 1024),
             details: _repeat("D", 1024),
-            target: address(0x1),
-            targetMode: TargetMode.NoCallback,
+            executor: address(0x1),
+            executorMode: ExecutorMode.NoCallback,
             creationData: new bytes(16 * 1024)
         });
 

@@ -21,8 +21,8 @@ Core 负责 MemberNFT、Phase、Stake、Proposal、Vote、Mint、LOVE20Token 和
 - `src/MemberNFT.sol`：已完成 BSC 版成员身份 NFT，首币地址在构造函数传入（部署脚本从 `Launch.FIRST_TOKEN_ADDRESS()` 读取）。
 - `src/Phase.sol`：已完成 BSC 版无业务语义的阶段，含同步观测分页查询与动态校准。
 - `src/Stake.sol`：已完成 BSC 版流动性质押、加速质押、份额与手续费重分类、按轮次的治理权与加速份额账本。
-- `src/Submit.sol`：已完成 BSC 版 Proposal 创建与推举，含创建与推举两个 Target 回调。
-- `src/Vote.sol`：已完成 BSC 版本轮投票、票数上限与加速快照，含投票回调。
+- `src/Submit.sol`：已完成 BSC 版 Proposal 创建与推举，含创建与推举两个 Executor 回调。
+- `src/Vote.sol`：已完成 BSC 版本轮投票、票数上限与加速快照，含 Executor 投票回调。
 - `src/Mint.sol`：已完成 BSC 版轮次池准备（含无许可入口）、治理与 Proposal 结算、发射额度生成。
 - `src/distributor/AirdropDistributor.sol`：已完成 BSC 版 Merkle 快照分发，按份额比例动态分配并支持按轮次延迟空投铸造；同一实例服务首币与普通发射的子币，各子币配置与空投铸造账本互相隔离。份额分母固定为 `1e18`，链下快照必须归一化到精确 `1e18`。首币快照 URI 在构造时固定；每个网络的公开配置与快照通过 GitHub Pages 发布，见 `script/deploy/README.md`。
 - `src/interfaces/`：与冻结自有声明保持一致，标准能力通过 OpenZeppelin 继承补齐；分发扩展点接口放在 `src/interfaces/distributor/`。

@@ -4,10 +4,10 @@ pragma solidity =0.8.37;
 import {IVote} from "./interfaces/IVote.sol";
 import {IPhase} from "./interfaces/IPhase.sol";
 import {IStake} from "./interfaces/IStake.sol";
-import {ISubmit, TargetMode} from "./interfaces/ISubmit.sol";
+import {ISubmit, ExecutorMode} from "./interfaces/ISubmit.sol";
 import {IMemberNFT} from "./interfaces/IMemberNFT.sol";
 import {IMint} from "./interfaces/IMint.sol";
-import {IProposalTarget} from "./interfaces/IProposalTarget.sol";
+import {IProposalExecutor} from "./interfaces/IProposalExecutor.sol";
 import {Pagination} from "@libs/Pagination.sol";
 
 contract Vote is IVote {
@@ -32,13 +32,13 @@ contract Vote is IVote {
 
     // tokenAddress => round => proposalIds
     mapping(address => mapping(uint256 => uint256[])) internal _votedProposalIds;
-    // tokenAddress => round => target => proposalIds
-    mapping(address => mapping(uint256 => mapping(address => uint256[]))) internal _votedProposalIdsByTarget;
+    // tokenAddress => round => executor => proposalIds
+    mapping(address => mapping(uint256 => mapping(address => uint256[]))) internal _votedProposalIdsByExecutor;
     // tokenAddress => round => memberId => proposalIds
     mapping(address => mapping(uint256 => mapping(uint256 => uint256[]))) internal _votedProposalIdsByMemberId;
-    // tokenAddress => round => memberId => target => proposalIds
+    // tokenAddress => round => memberId => executor => proposalIds
     mapping(address => mapping(uint256 => mapping(uint256 => mapping(address => uint256[]))))
-        internal _votedProposalIdsByMemberIdByTarget;
+        internal _votedProposalIdsByMemberIdByExecutor;
 
     // tokenAddress => round => proposalId => memberIds
     mapping(address => mapping(uint256 => mapping(uint256 => uint256[]))) internal _voterIdsByProposalId;
@@ -156,15 +156,15 @@ contract Vote is IVote {
         return _votedProposalIds[tokenAddress][round].paginate(offset, limit, reverse);
     }
 
-    function votedProposalIdsByTarget(
+    function votedProposalIdsByExecutor(
         address tokenAddress,
         uint256 round,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
     ) external view returns (uint256[] memory proposalIds, uint256 totalCount) {
-        return _votedProposalIdsByTarget[tokenAddress][round][target].paginate(offset, limit, reverse);
+        return _votedProposalIdsByExecutor[tokenAddress][round][executor].paginate(offset, limit, reverse);
     }
 
     function voterIdsByProposalId(
@@ -194,17 +194,17 @@ contract Vote is IVote {
         }
     }
 
-    function votedProposalIdsByMemberIdByTarget(
+    function votedProposalIdsByMemberIdByExecutor(
         address tokenAddress,
         uint256 round,
         uint256 memberId,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
     ) external view returns (uint256[] memory proposalIds, uint256[] memory voteAmounts, uint256 totalCount) {
         (proposalIds, totalCount) =
-            _votedProposalIdsByMemberIdByTarget[tokenAddress][round][memberId][target].paginate(
+            _votedProposalIdsByMemberIdByExecutor[tokenAddress][round][memberId][executor].paginate(
                 offset, limit, reverse
             );
         voteAmounts = new uint256[](proposalIds.length);
@@ -252,7 +252,8 @@ contract Vote is IVote {
         }
 
         // forge-lint: disable-next-item(calls-loop)
-        (address target, TargetMode targetMode) = ISubmit(SUBMIT_ADDRESS).proposalTarget(tokenAddress, proposalId);
+        (address executor, ExecutorMode executorMode) =
+            ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId);
         // forge-lint: disable-next-item(calls-loop)
         if (!ISubmit(SUBMIT_ADDRESS).isSubmitted(tokenAddress, round, proposalId)) {
             // forge-lint: disable-next-line(require-revert-in-loop)
@@ -291,10 +292,10 @@ contract Vote is IVote {
             if (isFirstVoteByMember) {
                 if (isFirstVoteOnProposal) {
                     _votedProposalIds[tokenAddress][round].push(proposalId);
-                    _votedProposalIdsByTarget[tokenAddress][round][target].push(proposalId);
+                    _votedProposalIdsByExecutor[tokenAddress][round][executor].push(proposalId);
                 }
                 _votedProposalIdsByMemberId[tokenAddress][round][memberId].push(proposalId);
-                _votedProposalIdsByMemberIdByTarget[tokenAddress][round][memberId][target].push(proposalId);
+                _votedProposalIdsByMemberIdByExecutor[tokenAddress][round][memberId][executor].push(proposalId);
                 _voterIdsByProposalId[tokenAddress][round][proposalId].push(memberId);
             }
         }
@@ -306,9 +307,9 @@ contract Vote is IVote {
 
         _emitVoteCast(tokenAddress, round, memberId, proposalId, voteAmount);
 
-        if (targetMode == TargetMode.Callback && target != address(0)) {
+        if (executorMode == ExecutorMode.Callback && executor != address(0)) {
             // forge-lint: disable-next-item(calls-loop, reentrancy-events)
-            IProposalTarget(target).onProposalVoted(tokenAddress, round, proposalId, memberId, voteAmount, voteData);
+            IProposalExecutor(executor).onProposalVoted(tokenAddress, round, proposalId, memberId, voteAmount, voteData);
         }
     }
 

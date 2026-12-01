@@ -5,7 +5,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Mint} from "../src/Mint.sol";
 import {LOVE20Token} from "../src/LOVE20Token.sol";
 import {IMintErrors, ProposalRewardStatus} from "../src/interfaces/IMint.sol";
-import {ISubmitErrors, TargetMode} from "../src/interfaces/ISubmit.sol";
+import {ISubmitErrors, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 /// @title MintInvariant - accounting invariants for Mint over a stateful Vote / Submit / Launch
@@ -517,15 +517,15 @@ contract MintInvariantTest {
 
     // ============ Mocks: Submit ============
 
-    function proposalTarget(address tokenAddress, uint256 proposalId)
+    function proposalExecutor(address tokenAddress, uint256 proposalId)
         external
         view
-        returns (address target, TargetMode targetMode)
+        returns (address executor, ExecutorMode executorMode)
     {
         if (proposalId == 0 || proposalId > MAX_PROPOSALS) {
             revert ISubmitErrors.ProposalNotFound(tokenAddress, proposalId);
         }
-        return (address(this), TargetMode.NoCallback);
+        return (address(this), ExecutorMode.NoCallback);
     }
 
     // ============ Mocks: Launch ============

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.37;
 
-interface IProposalTarget {
+interface IProposalExecutor {
     function onProposalCreated(
         address tokenAddress,
         uint256 proposalId,

@@ -4,7 +4,7 @@ pragma solidity =0.8.37;
 import {Mint} from "../src/Mint.sol";
 import {LOVE20Token} from "../src/LOVE20Token.sol";
 import {ProposalRewardStatus} from "../src/interfaces/IMint.sol";
-import {ISubmitErrors, TargetMode} from "../src/interfaces/ISubmit.sol";
+import {ISubmitErrors, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 contract MintRewardQueriesTest {
@@ -85,9 +85,9 @@ contract MintRewardQueriesTest {
         return memberBoost;
     }
 
-    function proposalTarget(address tokenAddress, uint256 id) external pure returns (address, TargetMode) {
+    function proposalExecutor(address tokenAddress, uint256 id) external pure returns (address, ExecutorMode) {
         if (id == 0 || id > 1) revert ISubmitErrors.ProposalNotFound(tokenAddress, id);
-        return (address(0xBEEF), TargetMode.NoCallback);
+        return (address(0xBEEF), ExecutorMode.NoCallback);
     }
 
     function addLaunchCount(address community, uint256, uint256 count) external {

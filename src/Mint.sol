@@ -204,14 +204,14 @@ contract Mint is IMint {
         });
     }
 
-    modifier onlyProposalTarget(
+    modifier onlyProposalExecutor(
         address tokenAddress,
         uint256 proposalId
     ) {
         // forge-lint: disable-next-item(unused-return)
-        (address target, ) = ISubmit(SUBMIT_ADDRESS).proposalTarget(tokenAddress, proposalId);
-        if (msg.sender != target) {
-            revert NotProposalTarget(msg.sender, target);
+        (address executor, ) = ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId);
+        if (msg.sender != executor) {
+            revert NotProposalExecutor(msg.sender, executor);
         }
         _;
     }
@@ -221,7 +221,7 @@ contract Mint is IMint {
         uint256 round,
         uint256 proposalId,
         address recipient
-    ) external onlyProposalTarget(tokenAddress, proposalId) returns (uint256 amount) {
+    ) external onlyProposalExecutor(tokenAddress, proposalId) returns (uint256 amount) {
         if (recipient == address(0)) {
             revert ZeroRecipientAddress();
         }
@@ -306,7 +306,7 @@ contract Mint is IMint {
         uint256 proposalId
     ) external view returns (uint256 amount, ProposalRewardStatus status) {
         // forge-lint: disable-next-item(unused-return)
-        ISubmit(SUBMIT_ADDRESS).proposalTarget(tokenAddress, proposalId);
+        ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId);
 
         status = _proposalRewardStatus[tokenAddress][round][proposalId];
         ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);

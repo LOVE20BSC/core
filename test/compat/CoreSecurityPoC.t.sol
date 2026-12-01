@@ -12,10 +12,10 @@ import {MemberNFT} from "../../src/MemberNFT.sol";
 import {Phase} from "../../src/Phase.sol";
 import {LOVE20Token} from "../../src/LOVE20Token.sol";
 import {LaunchInitParams, DistributorMode} from "../../src/interfaces/ILaunch.sol";
-import {ProposalBody, TargetMode} from "../../src/interfaces/ISubmit.sol";
+import {ProposalBody, ExecutorMode} from "../../src/interfaces/ISubmit.sol";
 import {IStakeErrors} from "../../src/interfaces/IStake.sol";
 import {IMemberNFTErrors} from "../../src/interfaces/IMemberNFT.sol";
-import {IProposalTarget} from "../../src/interfaces/IProposalTarget.sol";
+import {IProposalExecutor} from "../../src/interfaces/IProposalExecutor.sol";
 import {RealV2Factory, RealV2Pair, RealV2Router} from "./RealV2.sol";
 
 interface Vm {
@@ -31,7 +31,7 @@ interface Vm {
 
 /// @notice Member that is a contract: owns an NFT, submits a Callback proposal and tries to merge
 ///         its own stake from inside `onProposalCreated`.
-contract ProposalBot is IProposalTarget {
+contract ProposalBot is IProposalExecutor {
     Stake private immutable STAKE;
     Submit private immutable SUBMIT;
     address private immutable TOKEN;
@@ -302,8 +302,8 @@ contract CoreSecurityPoC {
         ProposalBody memory body = ProposalBody({
             title: "bot proposal",
             details: "",
-            target: address(bot),
-            targetMode: TargetMode.Callback,
+            executor: address(bot),
+            executorMode: ExecutorMode.Callback,
             creationData: ""
         });
         bot.submitProposal(body);

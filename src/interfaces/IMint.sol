@@ -58,9 +58,9 @@ interface IMintErrors {
         uint256 round,
         uint256 current
     );
-    error NotProposalTarget(
+    error NotProposalExecutor(
         address caller,
-        address expectedTarget
+        address expectedExecutor
     );
     error ZeroRecipientAddress();
     error RoundNotEnded(uint256 round);

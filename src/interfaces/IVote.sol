@@ -94,10 +94,10 @@ interface IVote is IVoteErrors, IVoteEvents {
         view
         returns (uint256[] memory proposalIds, uint256 totalCount);
 
-    function votedProposalIdsByTarget(
+    function votedProposalIdsByExecutor(
         address tokenAddress,
         uint256 round,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
@@ -121,11 +121,11 @@ interface IVote is IVoteErrors, IVoteEvents {
         bool reverse
     ) external view returns (uint256[] memory proposalIds, uint256[] memory voteAmounts, uint256 totalCount);
 
-    function votedProposalIdsByMemberIdByTarget(
+    function votedProposalIdsByMemberIdByExecutor(
         address tokenAddress,
         uint256 round,
         uint256 memberId,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse

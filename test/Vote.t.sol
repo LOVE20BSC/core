@@ -10,8 +10,8 @@ import {IPhase} from "../src/interfaces/IPhase.sol";
 import {IVote, IVoteErrors, IVoteEvents} from "../src/interfaces/IVote.sol";
 import {IMint} from "../src/interfaces/IMint.sol";
 import {IStakeErrors} from "../src/interfaces/IStake.sol";
-import {ISubmitErrors, ProposalBody, TargetMode} from "../src/interfaces/ISubmit.sol";
-import {IProposalTarget} from "../src/interfaces/IProposalTarget.sol";
+import {ISubmitErrors, ProposalBody, ExecutorMode} from "../src/interfaces/ISubmit.sol";
+import {IProposalExecutor} from "../src/interfaces/IProposalExecutor.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 interface VoteVm {
@@ -32,7 +32,7 @@ interface VoteVm {
 
 /// @notice Stake stand-in for the two reads Vote performs.
 /// @dev Both entry points stay `view` to match `IStake`, so the compiler emits STATICCALL and this
-///      mock cannot count invocations; tests observe read behaviour through `MockTarget` instead.
+///      mock cannot count invocations; tests observe read behaviour through `MockExecutor` instead.
 ///      Load-bearing: an explicit per-round record must win over the `_default*` baseline and a
 ///      not-yet-started round must revert. If either rule is dropped, the round-scoping tests stop
 ///      proving anything while still passing.
@@ -125,10 +125,10 @@ contract MockStake {
     }
 }
 
-/// @notice Proposal Target stand-in: records every callback, can revert on demand, and can mutate
+/// @notice Proposal Executor stand-in: records every callback, can revert on demand, and can mutate
 ///         the Stake values mid-batch so that "read once" claims become observable.
-contract MockTarget is IProposalTarget {
-    error MockTargetCallbackFailure(uint256 callIndex);
+contract MockExecutor is IProposalExecutor {
+    error MockExecutorCallbackFailure(uint256 callIndex);
 
     address public VOTE_ADDRESS;
 
@@ -239,7 +239,7 @@ contract MockTarget is IProposalTarget {
     ) external {
         votedCalls += 1;
         if (revertOnVotedCall != 0 && votedCalls == revertOnVotedCall) {
-            revert MockTargetCallbackFailure(votedCalls);
+            revert MockExecutorCallbackFailure(votedCalls);
         }
 
         lastVotedTokenAddress = tokenAddress;
@@ -264,8 +264,8 @@ contract MockTarget is IProposalTarget {
         }
     }
 }
-/// @notice Target that owns a member identity and re-enters `vote` from inside the vote callback.
-contract ReenteringVoter is IProposalTarget {
+/// @notice Executor that owns a member identity and re-enters `vote` from inside the vote callback.
+contract ReenteringVoter is IProposalExecutor {
     Vote public immutable VOTE;
     address public immutable TOKEN;
 
@@ -313,15 +313,15 @@ contract ReenteringVoter is IProposalTarget {
 /// @notice Submit stand-in used only to reach branches the real Submit makes unreachable.
 contract MockSubmit {
     mapping(address => mapping(uint256 => mapping(uint256 => bool))) private _submitted;
-    mapping(address => mapping(uint256 => address)) private _targets;
-    mapping(address => mapping(uint256 => TargetMode)) private _modes;
+    mapping(address => mapping(uint256 => address)) private _executors;
+    mapping(address => mapping(uint256 => ExecutorMode)) private _modes;
 
     function setSubmitted(address tokenAddress, uint256 round, uint256 proposalId, bool value) external {
         _submitted[tokenAddress][round][proposalId] = value;
     }
 
-    function setTarget(address tokenAddress, uint256 proposalId, address target, TargetMode mode) external {
-        _targets[tokenAddress][proposalId] = target;
+    function setExecutor(address tokenAddress, uint256 proposalId, address executor, ExecutorMode mode) external {
+        _executors[tokenAddress][proposalId] = executor;
         _modes[tokenAddress][proposalId] = mode;
     }
 
@@ -329,12 +329,12 @@ contract MockSubmit {
         return _submitted[tokenAddress][round][proposalId];
     }
 
-    function proposalTarget(address tokenAddress, uint256 proposalId)
+    function proposalExecutor(address tokenAddress, uint256 proposalId)
         external
         view
-        returns (address target, TargetMode targetMode)
+        returns (address executor, ExecutorMode executorMode)
     {
-        return (_targets[tokenAddress][proposalId], _modes[tokenAddress][proposalId]);
+        return (_executors[tokenAddress][proposalId], _modes[tokenAddress][proposalId]);
     }
 }
 
@@ -342,15 +342,15 @@ contract VoteRewardReserveStub {
     function reserveRoundReward(address, uint256) external {}
 }
 
-/// @notice Vote against the real Phase, MemberNFT and Submit, with Stake, Mint and the Target stubbed.
+/// @notice Vote against the real Phase, MemberNFT and Submit, with Stake, Mint and the Executor stubbed.
 contract VoteTest {
     VoteVm private constant vm = VoteVm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    struct TargetVoteFixture {
-        address targetAddress;
+    struct ExecutorVoteFixture {
+        address executorAddress;
         uint256 callbackProposal;
         uint256 noCallbackProposal;
-        uint256 otherTargetProposal;
+        uint256 otherExecutorProposal;
         uint256 laterCallbackProposal;
         uint256 firstMember;
         uint256 secondMember;
@@ -366,13 +366,13 @@ contract VoteTest {
 
     address private constant TOKEN = address(0xBEEF);
     address private constant TOKEN2 = address(0xCAFE);
-    address private constant EOA_TARGET = address(0xE1E1);
+    address private constant EOA_EXECUTOR = address(0xE1E1);
     address private constant ALICE = address(0xA11CE);
     address private constant BOB = address(0xB0B);
 
     Phase private phase;
     MockStake private stake;
-    MockTarget private target;
+    MockExecutor private executor;
     Submit private submit;
     Vote private vote;
     VoteRewardReserveStub private mint;
@@ -402,7 +402,7 @@ contract VoteTest {
         mint = new VoteRewardReserveStub();
         vote = new Vote(address(phase), address(stake), address(submit), address(memberNFT), address(mint));
 
-        target = new MockTarget(address(vote));
+        executor = new MockExecutor(address(vote));
 
         // Every member has its own owner: both entry points are msg.sender sensitive, so tests
         // exercise them the way the protocol is used.
@@ -445,12 +445,12 @@ contract VoteTest {
         _cursor += 1;
     }
 
-    function _body(address targetAddress, TargetMode mode) private pure returns (ProposalBody memory) {
+    function _body(address executorAddress, ExecutorMode mode) private pure returns (ProposalBody memory) {
         return ProposalBody({
             title: "proposal",
             details: "details",
-            target: targetAddress,
-            targetMode: mode,
+            executor: executorAddress,
+            executorMode: mode,
             creationData: ""
         });
     }
@@ -458,13 +458,13 @@ contract VoteTest {
     function _proposeNoCallback(address tokenAddress) private returns (uint256 proposalId) {
         uint256 memberId = _nextSubmitter();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(EOA_TARGET, TargetMode.NoCallback), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "");
     }
 
-    function _proposeCallback(address tokenAddress, address targetAddress) private returns (uint256 proposalId) {
+    function _proposeCallback(address tokenAddress, address executorAddress) private returns (uint256 proposalId) {
         uint256 memberId = _nextSubmitter();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(targetAddress, TargetMode.Callback), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, ExecutorMode.Callback), "");
     }
 
     function _proposeBatch(address tokenAddress, uint256 count) private returns (uint256[] memory ids) {
@@ -474,13 +474,13 @@ contract VoteTest {
         }
     }
 
-    function _proposeWithMode(address tokenAddress, address targetAddress, TargetMode mode)
+    function _proposeWithMode(address tokenAddress, address executorAddress, ExecutorMode mode)
         private
         returns (uint256 proposalId)
     {
         uint256 memberId = _nextSubmitter();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(targetAddress, mode), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, mode), "");
     }
 
     /// @dev The `VoteCast` events emitted by this Vote during the current log recording.
@@ -528,7 +528,7 @@ contract VoteTest {
         return ALICE;
     }
 
-    /// @dev Votes with an empty outer Target Data array, i.e. every callback gets empty data.
+    /// @dev Votes with an empty outer Executor Data array, i.e. every callback gets empty data.
     function _voteWithoutData(
         address tokenAddress,
         uint256 memberId,
@@ -539,18 +539,18 @@ contract VoteTest {
         vote.vote(tokenAddress, memberId, proposalIds, votes, new bytes[](0));
     }
 
-    /// @dev Votes with an explicit Target Data array; returns the raw call result so that callers can
+    /// @dev Votes with an explicit Executor Data array; returns the raw call result so that callers can
     ///      assert on reverts without mixing cheatcodes and low-level calls in one expression.
     function _voteWithData(
         address tokenAddress,
         uint256 memberId,
         uint256[] memory proposalIds,
         uint256[] memory votes,
-        bytes[] memory targetData
+        bytes[] memory executorData
     ) private returns (bool ok, bytes memory data) {
         vm.prank(_ownerOfMember(memberId));
         (ok, data) =
-            address(vote).call(abi.encodeCall(vote.vote, (tokenAddress, memberId, proposalIds, votes, targetData)));
+            address(vote).call(abi.encodeCall(vote.vote, (tokenAddress, memberId, proposalIds, votes, executorData)));
     }
 
     function _advanceRounds(uint256 count) private {
@@ -573,10 +573,10 @@ contract VoteTest {
         _expectRevertOn(address(vote), callData, expected, label);
     }
 
-    function _expectRevertOn(address targetAddress, bytes memory callData, bytes memory expected, string memory label)
+    function _expectRevertOn(address executorAddress, bytes memory callData, bytes memory expected, string memory label)
         private
     {
-        (bool ok, bytes memory data) = targetAddress.call(callData);
+        (bool ok, bytes memory data) = executorAddress.call(callData);
         require(!ok, string.concat(label, ": expected a revert"));
         require(keccak256(data) == keccak256(expected), string.concat(label, ": unexpected revert data"));
     }
@@ -938,7 +938,7 @@ contract VoteTest {
     function testProposalMustBeSubmittedAgainInEveryRound() external {
         uint256 author = _nextSubmitter();
         vm.prank(_ownerOfMember(author));
-        uint256 proposalId = submit.submitNewProposal(TOKEN, author, _body(EOA_TARGET, TargetMode.NoCallback), "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, author, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "");
 
         uint256 memberId = _memberIds[1];
         _advanceRounds(1);
@@ -1128,11 +1128,11 @@ contract VoteTest {
         require(voted.length == 0 && total == 0, "proposal list rolled back");
     }
 
-    /// @dev The allowance is read once, before the batch is processed. The Target lowers the cap to
+    /// @dev The allowance is read once, before the batch is processed. The Executor lowers the cap to
     ///      zero during the first callback, so a Vote that re-read it per proposal would revert here.
     function testAllowanceIsCapturedOnceForTheWholeBatch() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeCallback(TOKEN, address(target));
+        uint256 first = _proposeCallback(TOKEN, address(executor));
         uint256 second = _proposeNoCallback(TOKEN);
         uint256 third = _proposeNoCallback(TOKEN);
 
@@ -1141,13 +1141,13 @@ contract VoteTest {
         ids[1] = second;
         ids[2] = third;
 
-        target.mutateCapOnFirstCallback(address(stake), TOKEN, memberId, 0);
+        executor.mutateCapOnFirstCallback(address(stake), TOKEN, memberId, 0);
 
         uint256[] memory votes = _filled(3, 40);
         votes[2] = 20;
         _voteWithoutData(TOKEN, memberId, ids, votes);
 
-        require(target.votedCalls() == 1, "the callback proposal fired once");
+        require(executor.votedCalls() == 1, "the callback proposal fired once");
         // The mutation must really have landed, otherwise the batch would pass for the wrong reason.
         require(stake.govPower(TOKEN, 1, memberId) == 0, "the cap was lowered during the batch");
         require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 100, "the cap captured up front governs the batch");
@@ -1270,11 +1270,11 @@ contract VoteTest {
         require(vote.totalVoterBoost(TOKEN, 1) == 50, "round total stays positive");
     }
 
-    /// @dev The snapshot is read per proposal, not once for the batch. The Target raises the member's
+    /// @dev The snapshot is read per proposal, not once for the batch. The Executor raises the member's
     ///      Stake boost during the first callback, so a Vote that read it once would report 50.
     function testSnapshotIsReadPerProposalNotOncePerBatch() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeCallback(TOKEN, address(target));
+        uint256 first = _proposeCallback(TOKEN, address(executor));
         uint256 second = _proposeNoCallback(TOKEN);
 
         uint256[] memory ids = new uint256[](2);
@@ -1282,11 +1282,11 @@ contract VoteTest {
         ids[1] = second;
 
         stake.setBoost(TOKEN, 1, memberId, 50);
-        target.mutateBoostOnFirstCallback(address(stake), TOKEN, memberId, 80);
+        executor.mutateBoostOnFirstCallback(address(stake), TOKEN, memberId, 80);
 
         _voteWithoutData(TOKEN, memberId, ids, _filled(2, 10));
 
-        require(target.votedCalls() == 1, "the callback proposal fired once");
+        require(executor.votedCalls() == 1, "the callback proposal fired once");
         require(stake.validBoostShares(TOKEN, 1, memberId) == 80, "the boost was raised during the batch");
         require(vote.voterBoost(TOKEN, 1, memberId) == 80, "the second read saw 80");
         require(vote.totalVoterBoost(TOKEN, 1) == 80, "total follows the member snapshot");
@@ -1572,7 +1572,7 @@ contract VoteTest {
 
     function testEventOrderFollowsTheBatchOrder() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 first = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
         uint256 second = _proposeNoCallback(TOKEN);
         uint256 third = _proposeNoCallback(TOKEN);
 
@@ -1591,7 +1591,7 @@ contract VoteTest {
         }
     }
 
-    // ============ vote: target callbacks ============
+    // ============ vote: executor callbacks ============
 
     function testCallbackReentryCannotExceedTheRoundAllowance() external {
         ReenteringVoter reentering = new ReenteringVoter(vote, TOKEN);
@@ -1618,22 +1618,22 @@ contract VoteTest {
         );
     }
 
-    function testNoCallbackModeNeverCallsTheTarget() external {
+    function testNoCallbackModeNeverCallsTheExecutor() external {
         uint256 memberId = _memberIds[0];
         // The proposal points at the mock, but its mode forbids callbacks in both places.
-        uint256 proposalId = _proposeWithMode(TOKEN, address(target), TargetMode.NoCallback);
+        uint256 proposalId = _proposeWithMode(TOKEN, address(executor), ExecutorMode.NoCallback);
         stake.setBoost(TOKEN, 1, memberId, 50);
 
         _voteWithoutData(TOKEN, memberId, _singleton(proposalId), _singleton(10));
 
-        require(target.createdCalls() == 0, "NoCallback skips the create hook too");
-        require(target.votedCalls() == 0, "NoCallback never reaches the vote hook");
+        require(executor.createdCalls() == 0, "NoCallback skips the create hook too");
+        require(executor.votedCalls() == 0, "NoCallback never reaches the vote hook");
         require(vote.voteAmountByProposalId(TOKEN, 1, proposalId) == 10, "the vote is still recorded");
     }
 
     function testCallbackReceivesEveryArgument() external {
         uint256 memberId = _memberIds[0];
-        uint256 proposalId = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 proposalId = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
         stake.setBoost(TOKEN, 1, memberId, 50);
 
         bytes[] memory voteData = new bytes[](1);
@@ -1642,18 +1642,18 @@ contract VoteTest {
         (bool ok,) = _voteWithData(TOKEN, memberId, _singleton(proposalId), _singleton(10), voteData);
         require(ok, "vote must succeed");
 
-        require(target.lastVotedTokenAddress() == TOKEN, "tokenAddress");
-        require(target.lastVotedRound() == 1, "round");
-        require(target.lastVotedProposalId() == proposalId, "proposalId");
-        require(target.lastVotedVoterId() == memberId, "voterId");
-        require(target.lastVotedVotes() == 10, "votes is this proposal's amount");
-        require(keccak256(target.voteDataAt(0)) == keccak256(voteData[0]), "payload forwarded verbatim");
+        require(executor.lastVotedTokenAddress() == TOKEN, "tokenAddress");
+        require(executor.lastVotedRound() == 1, "round");
+        require(executor.lastVotedProposalId() == proposalId, "proposalId");
+        require(executor.lastVotedVoterId() == memberId, "voterId");
+        require(executor.lastVotedVotes() == 10, "votes is this proposal's amount");
+        require(keccak256(executor.voteDataAt(0)) == keccak256(voteData[0]), "payload forwarded verbatim");
     }
 
     function testCallbackGetsThePayloadOfItsOwnProposal() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
-        uint256 second = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 first = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
+        uint256 second = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
 
         uint256[] memory ids = new uint256[](2);
         ids[0] = first;
@@ -1665,15 +1665,15 @@ contract VoteTest {
 
         (bool ok,) = _voteWithData(TOKEN, memberId, ids, _filled(2, 10), voteData);
         require(ok, "vote must succeed");
-        require(target.votedCalls() == 2, "both proposals are Callback mode");
-        require(keccak256(target.voteDataAt(0)) == keccak256(voteData[0]), "first payload reaches first proposal");
-        require(keccak256(target.voteDataAt(1)) == keccak256(voteData[1]), "second payload reaches second proposal");
+        require(executor.votedCalls() == 2, "both proposals are Callback mode");
+        require(keccak256(executor.voteDataAt(0)) == keccak256(voteData[0]), "first payload reaches first proposal");
+        require(keccak256(executor.voteDataAt(1)) == keccak256(voteData[1]), "second payload reaches second proposal");
     }
 
     function testEmptyBatchDataEqualsOneEmptyPayloadPerProposal() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
-        uint256 second = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 first = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
+        uint256 second = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
 
         uint256[] memory ids = new uint256[](2);
         ids[0] = first;
@@ -1681,22 +1681,22 @@ contract VoteTest {
 
         (bool ok,) = _voteWithData(TOKEN, memberId, ids, _filled(2, 10), new bytes[](0));
         require(ok, "an empty outer array is accepted");
-        require(target.votedCalls() == 2, "and still calls back for every proposal");
-        require(target.voteDataAt(0).length == 0 && target.voteDataAt(1).length == 0, "empty payloads");
+        require(executor.votedCalls() == 2, "and still calls back for every proposal");
+        require(executor.voteDataAt(0).length == 0 && executor.voteDataAt(1).length == 0, "empty payloads");
 
         (ok,) = _voteWithData(TOKEN, memberId, ids, _filled(2, 10), new bytes[](2));
         require(ok, "one empty payload per proposal is accepted");
-        require(target.votedCalls() == 4, "one more call per proposal");
+        require(executor.votedCalls() == 4, "one more call per proposal");
         require(
-            target.voteDataAt(2).length == 0 && target.voteDataAt(3).length == 0,
+            executor.voteDataAt(2).length == 0 && executor.voteDataAt(3).length == 0,
             "the callback sees an empty payload either way"
         );
     }
 
     function testCallbackSeesTheDeltaNotTheRunningTotal() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
-        uint256 second = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 first = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
+        uint256 second = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
 
         uint256[] memory ids = new uint256[](2);
         ids[0] = first;
@@ -1706,37 +1706,37 @@ contract VoteTest {
         votes[1] = 20;
         _voteWithoutData(TOKEN, memberId, ids, votes);
 
-        require(target.votedVotesAt(0) == 30 && target.votedVotesAt(1) == 20, "each call carries its own delta");
+        require(executor.votedVotesAt(0) == 30 && executor.votedVotesAt(1) == 20, "each call carries its own delta");
         require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 50, "state holds the running total");
     }
 
     /// @dev Checks-effects-interactions: the callback runs after the vote counters are written, so a
-    ///      Target can rely on reading the updated record from inside the hook.
+    ///      Executor can rely on reading the updated record from inside the hook.
     function testCallbackObservesStateAlreadyWritten() external {
         uint256 memberId = _memberIds[0];
-        uint256 proposalId = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 proposalId = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
         stake.setBoost(TOKEN, 1, memberId, 50);
 
         _voteWithoutData(TOKEN, memberId, _singleton(proposalId), _singleton(30));
 
-        require(target.observedVoteAmountAt(0) == 30, "the member total was already written");
+        require(executor.observedVoteAmountAt(0) == 30, "the member total was already written");
         require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 30, "and it matches the final state");
     }
 
     function testCallbackFailureRollsBackTheWholeBatch() external {
         uint256 memberId = _memberIds[0];
-        uint256 first = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
-        uint256 second = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 first = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
+        uint256 second = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
 
         uint256[] memory ids = new uint256[](2);
         ids[0] = first;
         ids[1] = second;
 
         stake.setBoost(TOKEN, 1, memberId, 50);
-        target.setRevertOnVotedCall(2);
+        executor.setRevertOnVotedCall(2);
 
         (bool ok, bytes memory data) = _voteWithData(TOKEN, memberId, ids, _filled(2, 10), new bytes[](0));
-        bytes memory expected = abi.encodeWithSelector(MockTarget.MockTargetCallbackFailure.selector, 2);
+        bytes memory expected = abi.encodeWithSelector(MockExecutor.MockExecutorCallbackFailure.selector, 2);
         require(!ok && keccak256(data) == keccak256(expected), "the callback failure surfaces unchanged");
 
         _assertAllVoteStateEmpty(TOKEN, 1, memberId);
@@ -1746,13 +1746,13 @@ contract VoteTest {
 
     function testCallbackFailureOnTheFirstProposalLeavesNothing() external {
         uint256 memberId = _memberIds[0];
-        uint256 proposalId = _proposeWithMode(TOKEN, address(target), TargetMode.Callback);
+        uint256 proposalId = _proposeWithMode(TOKEN, address(executor), ExecutorMode.Callback);
         stake.setBoost(TOKEN, 1, memberId, 50);
 
-        target.setRevertOnVotedCall(1);
+        executor.setRevertOnVotedCall(1);
 
         (bool ok, bytes memory data) = _voteWithData(TOKEN, memberId, _singleton(proposalId), _singleton(10), new bytes[](0));
-        bytes memory expected = abi.encodeWithSelector(MockTarget.MockTargetCallbackFailure.selector, 1);
+        bytes memory expected = abi.encodeWithSelector(MockExecutor.MockExecutorCallbackFailure.selector, 1);
         require(!ok && keccak256(data) == keccak256(expected), "the callback failure surfaces unchanged");
 
         _assertAllVoteStateEmpty(TOKEN, 1, memberId);
@@ -1860,79 +1860,79 @@ contract VoteTest {
         require(total == 3 && list.length == 0 && amounts.length == 0, "offset at the end");
     }
 
-    function testVotedProposalIdsByTarget() external {
-        TargetVoteFixture memory fixture = _targetVoteFixture();
+    function testVotedProposalIdsByExecutor() external {
+        ExecutorVoteFixture memory fixture = _executorVoteFixture();
 
         (uint256[] memory page, uint256 totalCount) =
-            vote.votedProposalIdsByTarget(TOKEN, 1, fixture.targetAddress, 0, 2, false);
-        require(totalCount == 3 && page.length == 2, "target vote count and page size");
+            vote.votedProposalIdsByExecutor(TOKEN, 1, fixture.executorAddress, 0, 2, false);
+        require(totalCount == 3 && page.length == 2, "executor vote count and page size");
         require(
             page[0] == fixture.callbackProposal && page[1] == fixture.noCallbackProposal,
-            "target first vote order"
+            "executor first vote order"
         );
 
-        (page, totalCount) = vote.votedProposalIdsByTarget(TOKEN, 1, fixture.targetAddress, 2, 2, false);
-        require(totalCount == 3 && page.length == 1 && page[0] == fixture.laterCallbackProposal, "target final page");
+        (page, totalCount) = vote.votedProposalIdsByExecutor(TOKEN, 1, fixture.executorAddress, 2, 2, false);
+        require(totalCount == 3 && page.length == 1 && page[0] == fixture.laterCallbackProposal, "executor final page");
 
-        (page, totalCount) = vote.votedProposalIdsByTarget(TOKEN, 1, fixture.targetAddress, 0, 3, true);
+        (page, totalCount) = vote.votedProposalIdsByExecutor(TOKEN, 1, fixture.executorAddress, 0, 3, true);
         require(
             totalCount == 3 && page[0] == fixture.laterCallbackProposal && page[2] == fixture.callbackProposal,
-            "target reverse order"
+            "executor reverse order"
         );
 
-        (page, totalCount) = vote.votedProposalIdsByTarget(TOKEN, 1, EOA_TARGET, 0, 10, false);
-        require(totalCount == 1 && page.length == 1 && page[0] == fixture.otherTargetProposal, "other target votes");
+        (page, totalCount) = vote.votedProposalIdsByExecutor(TOKEN, 1, EOA_EXECUTOR, 0, 10, false);
+        require(totalCount == 1 && page.length == 1 && page[0] == fixture.otherExecutorProposal, "other executor votes");
 
-        (page, totalCount) = vote.votedProposalIdsByTarget(TOKEN, 2, fixture.targetAddress, 0, 10, false);
-        require(totalCount == 0 && page.length == 0, "round-specific target votes");
+        (page, totalCount) = vote.votedProposalIdsByExecutor(TOKEN, 2, fixture.executorAddress, 0, 10, false);
+        require(totalCount == 0 && page.length == 0, "round-specific executor votes");
     }
 
-    function testVotedProposalIdsByMemberIdByTarget() external {
-        TargetVoteFixture memory fixture = _targetVoteFixture();
+    function testVotedProposalIdsByMemberIdByExecutor() external {
+        ExecutorVoteFixture memory fixture = _executorVoteFixture();
         (uint256[] memory page, uint256[] memory amounts, uint256 totalCount) =
-            vote.votedProposalIdsByMemberIdByTarget(
-                TOKEN, 1, fixture.firstMember, fixture.targetAddress, 0, 10, false
+            vote.votedProposalIdsByMemberIdByExecutor(
+                TOKEN, 1, fixture.firstMember, fixture.executorAddress, 0, 10, false
             );
-        require(totalCount == 2 && page.length == 2 && amounts.length == 2, "member target result sizes");
+        require(totalCount == 2 && page.length == 2 && amounts.length == 2, "member executor result sizes");
         require(page[0] == fixture.callbackProposal && amounts[0] == 15, "repeat vote stays paired");
-        require(page[1] == fixture.noCallbackProposal && amounts[1] == 20, "member target second result");
+        require(page[1] == fixture.noCallbackProposal && amounts[1] == 20, "member executor second result");
 
-        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByTarget(
-            TOKEN, 1, fixture.secondMember, fixture.targetAddress, 0, 10, false
+        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByExecutor(
+            TOKEN, 1, fixture.secondMember, fixture.executorAddress, 0, 10, false
         );
         require(
             totalCount == 2 && page[0] == fixture.noCallbackProposal && amounts[0] == 40,
-            "second member target result"
+            "second member executor result"
         );
         require(page[1] == fixture.laterCallbackProposal && amounts[1] == 50, "second member later result");
 
-        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByTarget(
-            TOKEN, 1, fixture.firstMember, EOA_TARGET, 0, 10, false
+        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByExecutor(
+            TOKEN, 1, fixture.firstMember, EOA_EXECUTOR, 0, 10, false
         );
         require(
-            totalCount == 1 && page[0] == fixture.otherTargetProposal && amounts[0] == 30,
-            "member other target result"
+            totalCount == 1 && page[0] == fixture.otherExecutorProposal && amounts[0] == 30,
+            "member other executor result"
         );
 
-        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByTarget(
+        (page, amounts, totalCount) = vote.votedProposalIdsByMemberIdByExecutor(
             TOKEN, 1, fixture.firstMember, address(0xBEEF01), 0, 10, false
         );
-        require(totalCount == 0 && page.length == 0 && amounts.length == 0, "empty member target result");
+        require(totalCount == 0 && page.length == 0 && amounts.length == 0, "empty member executor result");
     }
 
-    function _targetVoteFixture() private returns (TargetVoteFixture memory fixture) {
-        fixture.targetAddress = address(target);
-        fixture.callbackProposal = _proposeWithMode(TOKEN, fixture.targetAddress, TargetMode.Callback);
-        fixture.noCallbackProposal = _proposeWithMode(TOKEN, fixture.targetAddress, TargetMode.NoCallback);
-        fixture.otherTargetProposal = _proposeWithMode(TOKEN, EOA_TARGET, TargetMode.NoCallback);
-        fixture.laterCallbackProposal = _proposeWithMode(TOKEN, fixture.targetAddress, TargetMode.Callback);
+    function _executorVoteFixture() private returns (ExecutorVoteFixture memory fixture) {
+        fixture.executorAddress = address(executor);
+        fixture.callbackProposal = _proposeWithMode(TOKEN, fixture.executorAddress, ExecutorMode.Callback);
+        fixture.noCallbackProposal = _proposeWithMode(TOKEN, fixture.executorAddress, ExecutorMode.NoCallback);
+        fixture.otherExecutorProposal = _proposeWithMode(TOKEN, EOA_EXECUTOR, ExecutorMode.NoCallback);
+        fixture.laterCallbackProposal = _proposeWithMode(TOKEN, fixture.executorAddress, ExecutorMode.Callback);
         fixture.firstMember = _memberIds[5];
         fixture.secondMember = _memberIds[6];
 
         uint256[] memory proposalIds = new uint256[](3);
         proposalIds[0] = fixture.callbackProposal;
         proposalIds[1] = fixture.noCallbackProposal;
-        proposalIds[2] = fixture.otherTargetProposal;
+        proposalIds[2] = fixture.otherExecutorProposal;
         uint256[] memory voteAmounts = new uint256[](3);
         voteAmounts[0] = 10;
         voteAmounts[1] = 20;
@@ -2011,7 +2011,7 @@ contract VoteTest {
         vm.roll(201);
         vm.warp(1505);
         uint256 memberId = _memberIds[5];
-        uint256 second = _proposeWithMode(TOKEN, EOA_TARGET, TargetMode.NoCallback);
+        uint256 second = _proposeWithMode(TOKEN, EOA_EXECUTOR, ExecutorMode.NoCallback);
 
         require(vote.currentRound() == 2, "still round 2 while calibrating");
         (uint256 startBlock, uint256 phaseBlocks) = phase.phaseInfo(3);
@@ -2188,7 +2188,7 @@ contract VoteTest {
 }
 
 /// @notice Vote wired to a Submit stub: it reaches the guard that a real Submit makes unreachable
-///         (it refuses a zero target outright) and batch sizes a real Submit cannot assemble, since
+///         (it refuses a zero executor outright) and batch sizes a real Submit cannot assemble, since
 ///         it allows only one submission per member per round.
 contract VoteStubTest {
     VoteVm private constant vm = VoteVm(address(uint160(uint256(keccak256("hevm cheat code")))));
@@ -2201,7 +2201,7 @@ contract VoteStubTest {
     Phase private phase;
     MockStake private stake;
     MockSubmit private submitStub;
-    MockTarget private target;
+    MockExecutor private executor;
     Vote private vote;
     MemberNFT private memberNFT;
     LOVE20Token private feeToken;
@@ -2222,7 +2222,7 @@ contract VoteStubTest {
         submitStub = new MockSubmit();
         VoteRewardReserveStub mint = new VoteRewardReserveStub();
         vote = new Vote(address(phase), address(stake), address(submitStub), address(memberNFT), address(mint));
-        target = new MockTarget(address(vote));
+        executor = new MockExecutor(address(vote));
 
         vm.prank(OWNER);
         (_memberId,) = memberNFT.mint("voter");
@@ -2247,15 +2247,15 @@ contract VoteStubTest {
         }
     }
 
-    /// @dev `Callback` with a zero target is skipped rather than called; the vote still lands.
-    function testCallbackModeWithZeroTargetSkipsTheHook() external {
-        submitStub.setTarget(TOKEN, 1, address(0), TargetMode.Callback);
+    /// @dev `Callback` with a zero executor is skipped rather than called; the vote still lands.
+    function testCallbackModeWithZeroExecutorSkipsTheHook() external {
+        submitStub.setExecutor(TOKEN, 1, address(0), ExecutorMode.Callback);
 
         vm.prank(OWNER);
         vote.vote(TOKEN, _memberId, _ids(1, 1), _ones(1), new bytes[](0));
 
         require(vote.voteAmountByProposalId(TOKEN, 1, 1) == 1, "the vote is still recorded");
-        require(target.votedCalls() == 0, "the zero address is never called");
+        require(executor.votedCalls() == 0, "the zero address is never called");
     }
 
     /// @dev There is no protocol level cap on the batch size; the caller splits by block gas.

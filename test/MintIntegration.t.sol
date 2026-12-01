@@ -4,7 +4,7 @@ pragma solidity =0.8.37;
 import {Mint} from "../src/Mint.sol";
 import {LOVE20Token} from "../src/LOVE20Token.sol";
 import {IMintErrors} from "../src/interfaces/IMint.sol";
-import {ISubmitErrors, TargetMode} from "../src/interfaces/ISubmit.sol";
+import {ISubmitErrors, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 interface MintVm {
@@ -39,7 +39,7 @@ contract MintIntegrationTest {
     address public owner = address(this);
     address public member1 = address(0x1001);
     address public member2 = address(0x1002);
-    address public target = address(0x3001);
+    address public executor = address(0x3001);
 
     function setUp() public {
         // Deploy mock contracts
@@ -86,7 +86,7 @@ contract MintIntegrationTest {
         uint256 proposalId = 1;
         vote.setProposalVotes(address(token), 1, proposalId, 250);
         vote.addVotedProposal(address(token), 1, proposalId);
-        submit.setProposalTarget(proposalId, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(proposalId, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
         uint256 member1BalanceBefore = token.balanceOf(member1);
@@ -105,16 +105,16 @@ contract MintIntegrationTest {
 
         assertEq(balanceAfter2 - balanceBefore2, voteReward2 + boostReward2, "Member2 rewards match");
 
-        // Proposal target claims
+        // Proposal executor claims
         (uint256 proposalAmount,) = mint.proposalRewardSettlement(address(token), 1, proposalId);
         assertTrue(proposalAmount > 0, "Proposal should have reward");
 
-        uint256 targetBefore = token.balanceOf(target);
-        vm.prank(target);
-        mint.mintProposalReward(address(token), 1, proposalId, target);
-        uint256 targetAfter = token.balanceOf(target);
+        uint256 executorBefore = token.balanceOf(executor);
+        vm.prank(executor);
+        mint.mintProposalReward(address(token), 1, proposalId, executor);
+        uint256 executorAfter = token.balanceOf(executor);
 
-        assertEq(targetAfter - targetBefore, proposalAmount, "Target receives proposal reward");
+        assertEq(executorAfter - executorBefore, proposalAmount, "Executor receives proposal reward");
     }
 
     /// @notice Test 2: Multi-token minting - Same member votes on 2 tokens
@@ -184,8 +184,8 @@ contract MintIntegrationTest {
         vote.addVotedProposal(address(token2), 1, 2);
         vote.setProposalVotes(address(token2), 1, 2, 200);
 
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
-        submit.setProposalTarget(2, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
+        submit.setProposalExecutor(2, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
         // Claim token1
@@ -216,7 +216,7 @@ contract MintIntegrationTest {
             vote.setTotalBoost(address(token), round, 500);
             vote.addVotedProposal(address(token), round, round);
             vote.setProposalVotes(address(token), round, round, 100);
-            submit.setProposalTarget(round, target, TargetMode.NoCallback);
+            submit.setProposalExecutor(round, executor, ExecutorMode.NoCallback);
             phase.setCurrentPhase(round + 1);
 
         }
@@ -251,7 +251,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 1, 0);
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 1000);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
 
@@ -291,7 +291,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 1, 1000);
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 100);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
         // Setup token2 round 1
@@ -301,7 +301,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token2), 1, 800);
         vote.addVotedProposal(address(token2), 1, 2);
         vote.setProposalVotes(address(token2), 1, 2, 150);
-        submit.setProposalTarget(2, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(2, executor, ExecutorMode.NoCallback);
 
         uint256 balance1Before = token.balanceOf(member1);
         vm.prank(member1);
@@ -329,7 +329,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 1, 1000);
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 200);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
 
@@ -345,7 +345,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 2, 1000);
         vote.addVotedProposal(address(token), 2, 2);
         vote.setProposalVotes(address(token), 2, 2, 200);
-        submit.setProposalTarget(2, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(2, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(3);
 
 
@@ -360,7 +360,7 @@ contract MintIntegrationTest {
         assertTrue(token.balanceOf(member2) > 0, "Member2 has tokens");
     }
 
-    /// @notice Test 7: Proposal target changes and vote data consistency
+    /// @notice Test 7: Proposal executor changes and vote data consistency
     function testIntegration_VoteDataConsistency() public {
         // Setup with multiple proposals having different vote shares
         vote.setTotalVotes(address(token), 1, 1000);
@@ -378,12 +378,12 @@ contract MintIntegrationTest {
         // Proposal 1: 300 votes (30%, above 5% threshold)
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 300);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
 
         // Proposal 2: 700 votes (70%, above threshold)
         vote.addVotedProposal(address(token), 1, 2);
         vote.setProposalVotes(address(token), 1, 2, 700);
-        submit.setProposalTarget(2, address(0x3002), TargetMode.NoCallback);
+        submit.setProposalExecutor(2, address(0x3002), ExecutorMode.NoCallback);
 
         phase.setCurrentPhase(2);
 
@@ -405,9 +405,9 @@ contract MintIntegrationTest {
         assertEq(amount1, proposalPool * 300 / 1000, "proposal 1 share");
         assertEq(amount2, proposalPool * 700 / 1000, "proposal 2 share");
 
-        // Claim both proposals with different targets
-        vm.prank(target);
-        uint256 claimed1 = mint.mintProposalReward(address(token), 1, 1, target);
+        // Claim both proposals with different executors
+        vm.prank(executor);
+        uint256 claimed1 = mint.mintProposalReward(address(token), 1, 1, executor);
         assertEq(claimed1, amount1, "Claimed amount matches query");
 
         vm.prank(address(0x3002));
@@ -426,7 +426,7 @@ contract MintIntegrationTest {
         // Proposal with exactly 5% votes
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 50);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
 
         phase.setCurrentPhase(2);
 
@@ -444,7 +444,7 @@ contract MintIntegrationTest {
 
         vote.addVotedProposal(address(token), 2, 2);
         vote.setProposalVotes(address(token), 2, 2, 49);
-        submit.setProposalTarget(2, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(2, executor, ExecutorMode.NoCallback);
 
         phase.setCurrentPhase(3);
 
@@ -459,7 +459,7 @@ contract MintIntegrationTest {
 
         vote.addVotedProposal(address(token), 3, 3);
         vote.setProposalVotes(address(token), 3, 3, 51);
-        submit.setProposalTarget(3, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(3, executor, ExecutorMode.NoCallback);
 
         phase.setCurrentPhase(4);
 
@@ -476,7 +476,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 1, 500);
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 100);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
 
         // Settlement is blocked while the round is still in progress.
         phase.setCurrentPhase(1);
@@ -501,7 +501,7 @@ contract MintIntegrationTest {
         vote.setTotalBoost(address(token), 1, 500);
         vote.addVotedProposal(address(token), 1, 1);
         vote.setProposalVotes(address(token), 1, 1, 100);
-        submit.setProposalTarget(1, target, TargetMode.NoCallback);
+        submit.setProposalExecutor(1, executor, ExecutorMode.NoCallback);
         phase.setCurrentPhase(2);
 
         uint256 reserved = mint.totalRewardReserved(address(token));
@@ -511,8 +511,8 @@ contract MintIntegrationTest {
         mint.burnUnusedBoostReward(address(token), 1);
         vm.prank(member1);
         mint.mintGovReward(address(token), 1, 1, member1);
-        vm.prank(target);
-        mint.mintProposalReward(address(token), 1, 1, target);
+        vm.prank(executor);
+        mint.mintProposalReward(address(token), 1, 1, executor);
 
         assertEq(mint.totalRewardBurned(address(token)), 0, "voters had boost shares");
         assertEq(mint.totalRewardMinted(address(token)), govPool + proposalPool, "both pools minted");
@@ -653,20 +653,20 @@ contract MockVote {
 }
 
 contract MockSubmit {
-    mapping(uint256 => address) public targets;
-    mapping(uint256 => TargetMode) public modes;
+    mapping(uint256 => address) public executors;
+    mapping(uint256 => ExecutorMode) public modes;
 
-    function proposalTarget(address tokenAddress, uint256 proposalId)
-        external view returns (address, TargetMode)
+    function proposalExecutor(address tokenAddress, uint256 proposalId)
+        external view returns (address, ExecutorMode)
     {
-        if (targets[proposalId] == address(0)) {
+        if (executors[proposalId] == address(0)) {
             revert ISubmitErrors.ProposalNotFound(tokenAddress, proposalId);
         }
-        return (targets[proposalId], modes[proposalId]);
+        return (executors[proposalId], modes[proposalId]);
     }
 
-    function setProposalTarget(uint256 proposalId, address target, TargetMode mode) external {
-        targets[proposalId] = target;
+    function setProposalExecutor(uint256 proposalId, address executor, ExecutorMode mode) external {
+        executors[proposalId] = executor;
         modes[proposalId] = mode;
     }
 }

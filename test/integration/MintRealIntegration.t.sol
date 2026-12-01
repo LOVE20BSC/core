@@ -11,7 +11,7 @@ import {DexConfig} from "../../src/interfaces/IStake.sol";
 import {Launch} from "../../src/Launch.sol";
 import {MemberNFT} from "../../src/MemberNFT.sol";
 import {LaunchInitParams, DistributorMode} from "../../src/interfaces/ILaunch.sol";
-import {TargetMode} from "../../src/interfaces/ISubmit.sol";
+import {ExecutorMode} from "../../src/interfaces/ISubmit.sol";
 import {ILOVE20Token} from "../../src/interfaces/ILOVE20Token.sol";
 import {ILaunch} from "../../src/interfaces/ILaunch.sol";
 import {IMintErrors, ProposalRewardStatus} from "../../src/interfaces/IMint.sol";
@@ -339,7 +339,7 @@ contract MintRealIntegrationTest {
         _stakeLiquidityForMembers(STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER2);
 
         // ========== Step 2: Submit proposal ==========
-        address proposalTarget = address(0x4001);
+        address proposalExecutor = address(0x4001);
         vm.prank(member1);
         uint256 proposalId = submit.submitNewProposal(
             address(token),
@@ -347,8 +347,8 @@ contract MintRealIntegrationTest {
             ProposalBody({
                 title: "Proposal 1",
                 details: "Description",
-                target: proposalTarget,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -369,7 +369,7 @@ contract MintRealIntegrationTest {
         _verifyGovRewardsWithMathModel(currentRound, expectedGovPool);
 
         // ========== Step 6: Verify proposal rewards ==========
-        _verifyProposalRewards(currentRound, proposalId, proposalTarget);
+        _verifyProposalRewards(currentRound, proposalId, proposalExecutor);
     }
 
     /// @notice Verify governance rewards against independent mathematical model
@@ -479,18 +479,18 @@ contract MintRealIntegrationTest {
     }
 
     /// @notice Verify proposal rewards
-    function _verifyProposalRewards(uint256 currentRound, uint256 proposalId, address proposalTarget) internal {
+    function _verifyProposalRewards(uint256 currentRound, uint256 proposalId, address proposalExecutor) internal {
         (uint256 proposalAmount,) = mint.proposalRewardSettlement(address(token), currentRound, proposalId);
         assertTrue(proposalAmount > 0, "Proposal should have rewards");
 
-        uint256 targetBalanceBefore = token.balanceOf(proposalTarget);
-        vm.prank(proposalTarget);
-        uint256 claimed = mint.mintProposalReward(address(token), currentRound, proposalId, proposalTarget);
-        uint256 targetBalanceAfter = token.balanceOf(proposalTarget);
+        uint256 targetBalanceBefore = token.balanceOf(proposalExecutor);
+        vm.prank(proposalExecutor);
+        uint256 claimed = mint.mintProposalReward(address(token), currentRound, proposalId, proposalExecutor);
+        uint256 targetBalanceAfter = token.balanceOf(proposalExecutor);
 
         assertEq(claimed, proposalAmount, "Claimed amount must match");
         assertEq(targetBalanceAfter - targetBalanceBefore, proposalAmount,
-                 "Target must receive exact proposal reward");
+                 "Executor must receive exact proposal reward");
 
         assertTrue(mint.isProposalIdWithReward(address(token), currentRound, proposalId),
                    "Proposal with >5% votes must be eligible");
@@ -515,15 +515,15 @@ contract MintRealIntegrationTest {
         uint256 round1 = phase.currentPhase();
         _stakeLiquidityForMembers(STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER2);
 
-        address proposalTarget1 = address(0x2001);
+        address proposalExecutor1 = address(0x2001);
         vm.prank(member1);
         uint256 proposalId1 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Proposal Round 1",
                 details: "Test",
-                target: proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -535,15 +535,15 @@ contract MintRealIntegrationTest {
         assertEq(round2, 2, "Must advance to round 2");
 
         // Round 2
-        address proposalTarget2 = address(0x2002);
+        address proposalExecutor2 = address(0x2002);
         vm.prank(member1);
         uint256 proposalId2 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Proposal Round 2",
                 details: "Test",
-                target: proposalTarget2,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor2,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -555,15 +555,15 @@ contract MintRealIntegrationTest {
         assertEq(round3, 3, "Must advance to round 3");
 
         // Round 3
-        address proposalTarget3 = address(0x2003);
+        address proposalExecutor3 = address(0x2003);
         vm.prank(member1);
         uint256 proposalId3 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Proposal Round 3",
                 details: "Test",
-                target: proposalTarget3,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor3,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -578,16 +578,16 @@ contract MintRealIntegrationTest {
         _batchClaimAndVerify(round1, round2, round3);
 
         // Verify proposal rewards
-        vm.prank(proposalTarget1);
-        uint256 claimed1 = mint.mintProposalReward(address(token), round1, proposalId1, proposalTarget1);
+        vm.prank(proposalExecutor1);
+        uint256 claimed1 = mint.mintProposalReward(address(token), round1, proposalId1, proposalExecutor1);
         assertTrue(claimed1 > 0, "Round 1 proposal must have rewards");
 
-        vm.prank(proposalTarget2);
-        uint256 claimed2 = mint.mintProposalReward(address(token), round2, proposalId2, proposalTarget2);
+        vm.prank(proposalExecutor2);
+        uint256 claimed2 = mint.mintProposalReward(address(token), round2, proposalId2, proposalExecutor2);
         assertTrue(claimed2 > 0, "Round 2 proposal must have rewards");
 
-        vm.prank(proposalTarget3);
-        uint256 claimed3 = mint.mintProposalReward(address(token), round3, proposalId3, proposalTarget3);
+        vm.prank(proposalExecutor3);
+        uint256 claimed3 = mint.mintProposalReward(address(token), round3, proposalId3, proposalExecutor3);
         assertTrue(claimed3 > 0, "Round 3 proposal must have rewards");
     }
 
@@ -635,9 +635,9 @@ contract MintRealIntegrationTest {
         uint256 proposalId1;
         uint256 proposalId2;
         uint256 proposalId3;
-        address proposalTarget1;
-        address proposalTarget2;
-        address proposalTarget3;
+        address proposalExecutor1;
+        address proposalExecutor2;
+        address proposalExecutor3;
     }
 
     /// @notice Test 3: 5% threshold boundaries with exact mathematical verification
@@ -672,9 +672,9 @@ contract MintRealIntegrationTest {
         data.testRound = phase.currentPhase();
 
         // Submit 3 proposals in the same round
-        data.proposalTarget1 = address(0x5001); // Will get exactly 5%
-        data.proposalTarget2 = address(0x5002); // Will get < 5%
-        data.proposalTarget3 = address(0x5003); // Will get > 5%
+        data.proposalExecutor1 = address(0x5001); // Will get exactly 5%
+        data.proposalExecutor2 = address(0x5002); // Will get < 5%
+        data.proposalExecutor3 = address(0x5003); // Will get > 5%
 
         _setupProposalsAndVotesRound1(data);
         _setupProposalsAndVotesRound2(data);
@@ -690,8 +690,8 @@ contract MintRealIntegrationTest {
             ProposalBody({
                 title: "Proposal 1 - exactly 5%",
                 details: "Boundary test",
-                target: data.proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -703,8 +703,8 @@ contract MintRealIntegrationTest {
             ProposalBody({
                 title: "Proposal 2 - below 5%",
                 details: "Should NOT be eligible",
-                target: data.proposalTarget2,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor2,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -742,8 +742,8 @@ contract MintRealIntegrationTest {
             ProposalBody({
                 title: "Proposal 3 - above 5%",
                 details: "Should be eligible",
-                target: data.proposalTarget3,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor3,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -809,8 +809,8 @@ contract MintRealIntegrationTest {
     }
 
     function _verifyAndClaimRewards(ThresholdTestData memory data) internal {
-        vm.prank(data.proposalTarget1);
-        uint256 claimed1 = mint.mintProposalReward(address(token), data.testRound, data.proposalId1, data.proposalTarget1);
+        vm.prank(data.proposalExecutor1);
+        uint256 claimed1 = mint.mintProposalReward(address(token), data.testRound, data.proposalId1, data.proposalExecutor1);
 
         // Verify rewards with mathematical model for round 1
         uint256 totalVoteAmountR1 = vote.totalVoteAmount(address(token), data.testRound);
@@ -829,20 +829,20 @@ contract MintRealIntegrationTest {
         // Verify claims for round 1 - proposal 1 already claimed earlier
         assertEq(claimed1, reward1, "Claimed amount must match stored reward");
 
-        uint256 bal2Before = token.balanceOf(data.proposalTarget2);
-        vm.prank(data.proposalTarget2);
-        uint256 claimed2 = mint.mintProposalReward(address(token), data.testRound, data.proposalId2, data.proposalTarget2);
-        assertEq(token.balanceOf(data.proposalTarget2) - bal2Before, claimed2, "Target 2 must receive exact reward");
+        uint256 bal2Before = token.balanceOf(data.proposalExecutor2);
+        vm.prank(data.proposalExecutor2);
+        uint256 claimed2 = mint.mintProposalReward(address(token), data.testRound, data.proposalId2, data.proposalExecutor2);
+        assertEq(token.balanceOf(data.proposalExecutor2) - bal2Before, claimed2, "Executor 2 must receive exact reward");
         assertEq(claimed2, reward2, "Claimed amount must match stored reward");
 
         // Verify rewards with mathematical model for round 2
         (uint256 reward3,) = mint.proposalRewardSettlement(address(token), data.round2, data.proposalId3);
         assertTrue(reward3 > 0, "Proposal 3 must have reward");
 
-        uint256 bal3Before = token.balanceOf(data.proposalTarget3);
-        vm.prank(data.proposalTarget3);
-        uint256 claimed3 = mint.mintProposalReward(address(token), data.round2, data.proposalId3, data.proposalTarget3);
-        assertEq(token.balanceOf(data.proposalTarget3) - bal3Before, claimed3, "Target 3 must receive exact reward");
+        uint256 bal3Before = token.balanceOf(data.proposalExecutor3);
+        vm.prank(data.proposalExecutor3);
+        uint256 claimed3 = mint.mintProposalReward(address(token), data.round2, data.proposalId3, data.proposalExecutor3);
+        assertEq(token.balanceOf(data.proposalExecutor3) - bal3Before, claimed3, "Executor 3 must receive exact reward");
     }
 
     // ==================== Test 4: Error Scenarios ====================
@@ -863,15 +863,15 @@ contract MintRealIntegrationTest {
         stake.stakeLiquidity(address(token), STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER1,
                             PROMISED_WAITING_PHASES, 1, type(uint256).max);
 
-        address proposalTarget = address(0x6001);
+        address proposalExecutor = address(0x6001);
         vm.prank(member1);
         uint256 proposalId = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Error Test Proposal",
                 details: "Testing errors",
-                target: proposalTarget,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -888,19 +888,19 @@ contract MintRealIntegrationTest {
         // Advance to the next round.
         vm.roll(block.number + BLOCKS_PER_ROUND);
 
-        // Error 1: Non-target cannot claim proposal reward
+        // Error 1: Non-executor cannot claim proposal reward
         address wrongClaimer = address(0x7777);
         vm.prank(wrongClaimer);
         vm.expectRevert(
-            abi.encodeWithSelector(IMintErrors.NotProposalTarget.selector, wrongClaimer, proposalTarget)
+            abi.encodeWithSelector(IMintErrors.NotProposalExecutor.selector, wrongClaimer, proposalExecutor)
         );
         mint.mintProposalReward(address(token), round1, proposalId, wrongClaimer);
 
-        // Correct target can claim
-        uint256 balBefore = token.balanceOf(proposalTarget);
-        vm.prank(proposalTarget);
-        uint256 claimed = mint.mintProposalReward(address(token), round1, proposalId, proposalTarget);
-        assertEq(token.balanceOf(proposalTarget) - balBefore, claimed, "Target must receive rewards");
+        // Correct executor can claim
+        uint256 balBefore = token.balanceOf(proposalExecutor);
+        vm.prank(proposalExecutor);
+        uint256 claimed = mint.mintProposalReward(address(token), round1, proposalId, proposalExecutor);
+        assertEq(token.balanceOf(proposalExecutor) - balBefore, claimed, "Executor must receive rewards");
 
         // Error 2: Non-owner cannot claim governance reward
         vm.prank(wrongClaimer);
@@ -913,13 +913,13 @@ contract MintRealIntegrationTest {
         assertTrue(token.balanceOf(member1) > 0, "Member1 must receive rewards");
 
         // Error 3: Double claim protection
-        vm.prank(proposalTarget);
+        vm.prank(proposalExecutor);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IMintErrors.ProposalRewardAlreadyMinted.selector, address(token), round1, proposalId
             )
         );
-        mint.mintProposalReward(address(token), round1, proposalId, proposalTarget);
+        mint.mintProposalReward(address(token), round1, proposalId, proposalExecutor);
 
         vm.prank(member1);
         vm.expectRevert(
@@ -935,8 +935,8 @@ contract MintRealIntegrationTest {
         uint256 round4;
         uint256 proposalId1;
         uint256 proposalId2;
-        address proposalTarget1;
-        address proposalTarget2;
+        address proposalExecutor1;
+        address proposalExecutor2;
     }
 
     /// @notice Test 5: Unstake and re-vote with reward verification
@@ -965,15 +965,15 @@ contract MintRealIntegrationTest {
         stake.stakeLiquidity(address(token), STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER1,
                             PROMISED_WAITING_PHASES, 1, type(uint256).max);
 
-        data.proposalTarget1 = address(0x7001);
+        data.proposalExecutor1 = address(0x7001);
         vm.prank(member1);
         data.proposalId1 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Round 1 Proposal",
                 details: "Test",
-                target: data.proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -1020,15 +1020,15 @@ contract MintRealIntegrationTest {
         stake.stakeLiquidity(address(token), STAKE_AMOUNT_MEMBER2, STAKE_AMOUNT_MEMBER2,
                             PROMISED_WAITING_PHASES, 1, type(uint256).max);
 
-        data.proposalTarget2 = address(0x7002);
+        data.proposalExecutor2 = address(0x7002);
         vm.prank(member1);
         data.proposalId2 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Round 4 Proposal",
                 details: "Test",
-                target: data.proposalTarget2,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor2,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -1082,11 +1082,11 @@ contract MintRealIntegrationTest {
         uint256 round1;
         uint256 proposalId1;
         uint256 proposalId2;
-        address proposalTarget1;
-        address proposalTarget2;
+        address proposalExecutor1;
+        address proposalExecutor2;
     }
 
-    /// @notice Test 6: Target burns its unminted proposal reward after the round ends
+    /// @notice Test 6: Executor burns its unminted proposal reward after the round ends
     /// @dev Verifies burn settlement, availability restoration, and cross-proposal isolation
     function testRealIntegration_BurnUnmintedProposalReward() public {
         vm.roll(block.number + BLOCKS_PAST_ROUND0);
@@ -1125,17 +1125,17 @@ contract MintRealIntegrationTest {
     }
 
     function _setupBurnUnmintedProposals(BurnUnmintedTestData memory data) internal {
-        data.proposalTarget1 = address(0xB001);
-        data.proposalTarget2 = address(0xB002);
+        data.proposalExecutor1 = address(0xB001);
+        data.proposalExecutor2 = address(0xB002);
 
         vm.prank(member1);
         data.proposalId1 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
-                title: "Burn Target Proposal",
+                title: "Burn Executor Proposal",
                 details: "Burn settlement",
-                target: data.proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -1147,8 +1147,8 @@ contract MintRealIntegrationTest {
             ProposalBody({
                 title: "Sibling Proposal",
                 details: "Remaining share",
-                target: data.proposalTarget2,
-                targetMode: TargetMode.NoCallback,
+                executor: data.proposalExecutor2,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -1173,19 +1173,19 @@ contract MintRealIntegrationTest {
         vm.roll(block.number + BLOCKS_PER_ROUND);
         assertEq(phase.currentPhase(), data.round1 + 1, "Round must advance");
 
-        // Non-target callers cannot settle
+        // Non-executor callers cannot settle
         vm.prank(address(0xBAD));
         vm.expectRevert(
             abi.encodeWithSelector(
-                IMintErrors.NotProposalTarget.selector, address(0xBAD), data.proposalTarget1
+                IMintErrors.NotProposalExecutor.selector, address(0xBAD), data.proposalExecutor1
             )
         );
-        mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalTarget1);
+        mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalExecutor1);
 
-        // The target settles its reserved share to itself.
+        // The executor settles its reserved share to itself.
         uint256 totalSupplyBefore = token.totalSupply();
-        vm.prank(data.proposalTarget1);
-        settled = mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalTarget1);
+        vm.prank(data.proposalExecutor1);
+        settled = mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalExecutor1);
         assertTrue(settled > 0, "Settled amount must be positive");
         assertEq(token.totalSupply(), totalSupplyBefore + settled, "Settlement mints to the recipient");
         assertEq(mint.totalRewardMinted(address(token)), settled, "Minted ledger");
@@ -1204,7 +1204,7 @@ contract MintRealIntegrationTest {
         // to where it started and the share goes back to `rewardAvailable`, the same budget effect
         // the settle-by-burn path this replaced had.
         uint256 availableAfterSettle = mint.rewardAvailable(address(token));
-        vm.prank(data.proposalTarget1);
+        vm.prank(data.proposalExecutor1);
         token.burn(settled);
         assertEq(token.totalSupply(), totalSupplyBefore, "Destroying restores supply");
         assertEq(mint.rewardAvailable(address(token)), availableAfterSettle + settled, "Share back in circulation");
@@ -1215,7 +1215,7 @@ contract MintRealIntegrationTest {
         assertEq(frozenAmount, settled, "Frozen amount after settlement");
         assertTrue(status == ProposalRewardStatus.Minted, "Proposal must be minted");
 
-        vm.prank(data.proposalTarget1);
+        vm.prank(data.proposalExecutor1);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IMintErrors.ProposalRewardAlreadyMinted.selector,
@@ -1224,7 +1224,7 @@ contract MintRealIntegrationTest {
                 data.proposalId1
             )
         );
-        mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalTarget1);
+        mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalExecutor1);
     }
 
     function _verifySiblingProposalUnaffected(BurnUnmintedTestData memory data, uint256 destroyedShare) internal {
@@ -1234,11 +1234,11 @@ contract MintRealIntegrationTest {
             vote.totalVoteAmount(address(token), data.round1)
         );
 
-        uint256 balanceBefore = token.balanceOf(data.proposalTarget2);
-        vm.prank(data.proposalTarget2);
-        uint256 claimed = mint.mintProposalReward(address(token), data.round1, data.proposalId2, data.proposalTarget2);
+        uint256 balanceBefore = token.balanceOf(data.proposalExecutor2);
+        vm.prank(data.proposalExecutor2);
+        uint256 claimed = mint.mintProposalReward(address(token), data.round1, data.proposalId2, data.proposalExecutor2);
         assertEq(claimed, expectedSibling, "Sibling share unchanged");
-        assertEq(token.balanceOf(data.proposalTarget2) - balanceBefore, expectedSibling, "Sibling exact transfer");
+        assertEq(token.balanceOf(data.proposalExecutor2) - balanceBefore, expectedSibling, "Sibling exact transfer");
 
         // The destroyed proposal settled before its tokens were burned, so its share stays in the
         // minted ledger: the reservation is released through `totalRewardMinted`, not `totalRewardBurned`.
@@ -1271,15 +1271,15 @@ contract MintRealIntegrationTest {
                             PROMISED_WAITING_PHASES, 1, type(uint256).max);
         vm.stopPrank();
 
-        address proposalTarget1 = address(0x8001);
+        address proposalExecutor1 = address(0x8001);
         vm.prank(member1);
         uint256 proposalId1 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Round 1 Proposal",
                 details: "Test",
-                target: proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""
@@ -1509,15 +1509,15 @@ contract MintRealIntegrationTest {
                             PROMISED_WAITING_PHASES, 1, type(uint256).max);
         vm.stopPrank();
 
-        address proposalTarget1 = address(0x9001);
+        address proposalExecutor1 = address(0x9001);
         vm.prank(member1);
         uint256 proposalId = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
                 title: "Resubmit Test Proposal",
                 details: "Testing resubmission across rounds",
-                target: proposalTarget1,
-                targetMode: TargetMode.NoCallback,
+                executor: proposalExecutor1,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
             ""

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.37;
 
-enum TargetMode { NoCallback, Callback }
+enum ExecutorMode { NoCallback, Callback }
 
 struct ProposalHead {
     uint256 id;
@@ -12,8 +12,8 @@ struct ProposalHead {
 struct ProposalBody {
     string title;
     string details;
-    address target;
-    TargetMode targetMode;
+    address executor;
+    ExecutorMode executorMode;
     bytes creationData;
 }
 
@@ -40,8 +40,8 @@ interface ISubmitErrors {
         uint256 length,
         uint256 maxLength
     );
-    error ZeroTargetAddress();
-    error CallbackTargetNotContract(address target);
+    error ZeroExecutorAddress();
+    error CallbackExecutorNotContract(address executor);
     error NotMemberOwner(uint256 memberId);
     error ZeroTotalGovPower(address tokenAddress);
     error ProposalNotFound(
@@ -75,8 +75,8 @@ interface ISubmitEvents {
         address indexed tokenAddress,
         uint256 indexed proposalId,
         uint256 indexed authorId,
-        address target,
-        TargetMode targetMode,
+        address executor,
+        ExecutorMode executorMode,
         bytes creationData,
         string title,
         string details
@@ -130,9 +130,9 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
     function proposalIds(address tokenAddress, uint256 offset, uint256 limit, bool reverse)
         external view returns (uint256[] memory proposalIdList, uint256 totalCount);
 
-    function proposalIdsByTarget(
+    function proposalIdsByExecutor(
         address tokenAddress,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
@@ -146,10 +146,10 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
         bool reverse
     ) external view returns (uint256[] memory proposalIdList, uint256 totalCount);
 
-    function proposalIdsByAuthorByTarget(
+    function proposalIdsByAuthorByExecutor(
         address tokenAddress,
         uint256 author,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
@@ -160,10 +160,10 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
         uint256[] calldata requestedProposalIds
     ) external view returns (ProposalInfo[] memory);
 
-    function proposalTarget(address tokenAddress, uint256 proposalId)
+    function proposalExecutor(address tokenAddress, uint256 proposalId)
         external
         view
-        returns (address target, TargetMode targetMode);
+        returns (address executor, ExecutorMode executorMode);
 
     function submitInfos(
         address tokenAddress,
@@ -173,10 +173,10 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
         bool reverse
     ) external view returns (SubmitInfo[] memory submitInfoList, uint256 totalCount);
 
-    function submitInfosByTarget(
+    function submitInfosByExecutor(
         address tokenAddress,
         uint256 round,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse

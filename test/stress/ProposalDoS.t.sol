@@ -12,7 +12,7 @@ import {MemberNFT} from "../../src/MemberNFT.sol";
 import {Launch} from "../../src/Launch.sol";
 import {LOVE20Token} from "../../src/LOVE20Token.sol";
 import {LaunchInitParams} from "../../src/interfaces/ILaunch.sol";
-import {ProposalBody, TargetMode} from "../../src/interfaces/ISubmit.sol";
+import {ProposalBody, ExecutorMode} from "../../src/interfaces/ISubmit.sol";
 import {MockPair, MockRouter} from "../Stake.t.sol";
 import {MockPairFactory} from "../utils/StakeMocks.sol";
 
@@ -106,8 +106,8 @@ contract ProposalDoSTest is Test {
             ids[0] = submit.submitNewProposal(address(token), memberId, ProposalBody({
                 title: "Stress proposal",
                 details: "",
-                target: actor,
-                targetMode: TargetMode.NoCallback,
+                executor: actor,
+                executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }), "");
             amounts[0] = amount;

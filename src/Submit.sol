@@ -4,8 +4,8 @@ pragma solidity =0.8.37;
 import {IPhase} from "./interfaces/IPhase.sol";
 import {IStake} from "./interfaces/IStake.sol";
 import {IMemberNFT} from "./interfaces/IMemberNFT.sol";
-import {ISubmit, ProposalHead, ProposalBody, ProposalInfo, SubmitInfo, TargetMode} from "./interfaces/ISubmit.sol";
-import {IProposalTarget} from "./interfaces/IProposalTarget.sol";
+import {ISubmit, ProposalHead, ProposalBody, ProposalInfo, SubmitInfo, ExecutorMode} from "./interfaces/ISubmit.sol";
+import {IProposalExecutor} from "./interfaces/IProposalExecutor.sol";
 
 import {Pagination} from "@libs/Pagination.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -29,17 +29,17 @@ contract Submit is ISubmit {
     // tokenAddress => ProposalInfo[]
     mapping(address => ProposalInfo[]) internal _proposals;
 
-    // tokenAddress => target => proposalId[]
-    mapping(address => mapping(address => uint256[])) internal _proposalIdsByTarget;
+    // tokenAddress => executor => proposalId[]
+    mapping(address => mapping(address => uint256[])) internal _proposalIdsByExecutor;
     // tokenAddress => author => proposalId[]
     mapping(address => mapping(uint256 => uint256[])) internal _proposalIdsByAuthor;
-    // tokenAddress => author => target => proposalId[]
-    mapping(address => mapping(uint256 => mapping(address => uint256[]))) internal _proposalIdsByAuthorByTarget;
+    // tokenAddress => author => executor => proposalId[]
+    mapping(address => mapping(uint256 => mapping(address => uint256[]))) internal _proposalIdsByAuthorByExecutor;
     // tokenAddress => round => SubmitInfo[]
     mapping(address => mapping(uint256 => SubmitInfo[]))
         internal _submits;
-    // tokenAddress => round => target => SubmitInfo[]
-    mapping(address => mapping(uint256 => mapping(address => SubmitInfo[]))) internal _submitInfosByTarget;
+    // tokenAddress => round => executor => SubmitInfo[]
+    mapping(address => mapping(uint256 => mapping(address => SubmitInfo[]))) internal _submitInfosByExecutor;
     // tokenAddress => round => proposalId => submitterId
     mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _submitterIdByProposalId;
     // tokenAddress => round => submitterId => proposalId
@@ -124,9 +124,9 @@ contract Submit is ISubmit {
         proposalId = _createProposal(tokenAddress, memberId, proposalBody);
 
         _recordSubmission(tokenAddress, round, proposalId, memberId);
-        if (proposalBody.targetMode == TargetMode.Callback) {
-            IProposalTarget(proposalBody.target).onProposalCreated(tokenAddress, proposalId, proposalBody.creationData);
-            IProposalTarget(proposalBody.target).onProposalSubmitted(tokenAddress, round, proposalId, memberId, submitData);
+        if (proposalBody.executorMode == ExecutorMode.Callback) {
+            IProposalExecutor(proposalBody.executor).onProposalCreated(tokenAddress, proposalId, proposalBody.creationData);
+            IProposalExecutor(proposalBody.executor).onProposalSubmitted(tokenAddress, round, proposalId, memberId, submitData);
         }
         return proposalId;
     }
@@ -147,8 +147,8 @@ contract Submit is ISubmit {
 
         _recordSubmission(tokenAddress, round, proposalId, memberId);
         ProposalBody storage body = _proposals[tokenAddress][proposalId - PROPOSAL_ID_TO_INDEX_OFFSET].body;
-        if (body.targetMode == TargetMode.Callback) {
-            IProposalTarget(body.target).onProposalSubmitted(tokenAddress, round, proposalId, memberId, submitData);
+        if (body.executorMode == ExecutorMode.Callback) {
+            IProposalExecutor(body.executor).onProposalSubmitted(tokenAddress, round, proposalId, memberId, submitData);
         }
     }
 
@@ -170,14 +170,14 @@ contract Submit is ISubmit {
         }
     }
 
-    function proposalIdsByTarget(
+    function proposalIdsByExecutor(
         address tokenAddress,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
     ) external view returns (uint256[] memory proposalIdList, uint256 totalCount) {
-        return _proposalIdsByTarget[tokenAddress][target].paginate(offset, limit, reverse);
+        return _proposalIdsByExecutor[tokenAddress][executor].paginate(offset, limit, reverse);
     }
 
     function proposalIdsByAuthor(
@@ -190,25 +190,25 @@ contract Submit is ISubmit {
         return _proposalIdsByAuthor[tokenAddress][author].paginate(offset, limit, reverse);
     }
 
-    function proposalIdsByAuthorByTarget(
+    function proposalIdsByAuthorByExecutor(
         address tokenAddress,
         uint256 author,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
     ) external view returns (uint256[] memory proposalIdList, uint256 totalCount) {
-        return _proposalIdsByAuthorByTarget[tokenAddress][author][target].paginate(offset, limit, reverse);
+        return _proposalIdsByAuthorByExecutor[tokenAddress][author][executor].paginate(offset, limit, reverse);
     }
 
-    function proposalTarget(address tokenAddress, uint256 proposalId)
+    function proposalExecutor(address tokenAddress, uint256 proposalId)
         external
         view
-        returns (address target, TargetMode targetMode)
+        returns (address executor, ExecutorMode executorMode)
     {
         _checkExistingProposal(tokenAddress, proposalId);
         ProposalBody storage body = _proposals[tokenAddress][proposalId - PROPOSAL_ID_TO_INDEX_OFFSET].body;
-        return (body.target, body.targetMode);
+        return (body.executor, body.executorMode);
     }
 
     function proposalInfosByProposalIds(
@@ -238,15 +238,15 @@ contract Submit is ISubmit {
         }
     }
 
-    function submitInfosByTarget(
+    function submitInfosByExecutor(
         address tokenAddress,
         uint256 round,
-        address target,
+        address executor,
         uint256 offset,
         uint256 limit,
         bool reverse
     ) external view returns (SubmitInfo[] memory submitInfoList, uint256 totalCount) {
-        SubmitInfo[] storage infos = _submitInfosByTarget[tokenAddress][round][target];
+        SubmitInfo[] storage infos = _submitInfosByExecutor[tokenAddress][round][executor];
         totalCount = infos.length;
         uint256[] memory indices = Pagination.paginateIndices(totalCount, offset, limit, reverse);
         submitInfoList = new SubmitInfo[](indices.length);
@@ -283,9 +283,9 @@ contract Submit is ISubmit {
             revert CreationDataTooLarge(proposalBody.creationData.length, MAX_CREATION_DATA_BYTES);
         }
 
-        if (proposalBody.target == address(0)) revert ZeroTargetAddress();
-        if (proposalBody.targetMode == TargetMode.Callback && proposalBody.target.code.length == 0) {
-            revert CallbackTargetNotContract(proposalBody.target);
+        if (proposalBody.executor == address(0)) revert ZeroExecutorAddress();
+        if (proposalBody.executorMode == ExecutorMode.Callback && proposalBody.executor.code.length == 0) {
+            revert CallbackExecutorNotContract(proposalBody.executor);
         }
     }
 
@@ -302,16 +302,16 @@ contract Submit is ISubmit {
         });
 
         _proposals[tokenAddress].push(ProposalInfo({head: head, body: proposalBody}));
-        _proposalIdsByTarget[tokenAddress][proposalBody.target].push(proposalId);
+        _proposalIdsByExecutor[tokenAddress][proposalBody.executor].push(proposalId);
         _proposalIdsByAuthor[tokenAddress][memberId].push(proposalId);
-        _proposalIdsByAuthorByTarget[tokenAddress][memberId][proposalBody.target].push(proposalId);
+        _proposalIdsByAuthorByExecutor[tokenAddress][memberId][proposalBody.executor].push(proposalId);
 
         emit ProposalCreated({
             tokenAddress: tokenAddress,
             proposalId: proposalId,
             authorId: memberId,
-            target: proposalBody.target,
-            targetMode: proposalBody.targetMode,
+            executor: proposalBody.executor,
+            executorMode: proposalBody.executorMode,
             creationData: proposalBody.creationData,
             title: proposalBody.title,
             details: proposalBody.details
@@ -352,8 +352,8 @@ contract Submit is ISubmit {
         );
 
         _submits[tokenAddress][round].push(submitInfo);
-        address target = _proposals[tokenAddress][proposalId - PROPOSAL_ID_TO_INDEX_OFFSET].body.target;
-        _submitInfosByTarget[tokenAddress][round][target].push(submitInfo);
+        address executor = _proposals[tokenAddress][proposalId - PROPOSAL_ID_TO_INDEX_OFFSET].body.executor;
+        _submitInfosByExecutor[tokenAddress][round][executor].push(submitInfo);
         _submitterIdByProposalId[tokenAddress][round][proposalId] = memberId;
         _proposalIdBySubmitterId[tokenAddress][round][memberId] = proposalId;
 
