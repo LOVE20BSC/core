@@ -7,22 +7,7 @@ import {IPhase} from "../src/interfaces/IPhase.sol";
 import {IStakeErrors} from "../src/interfaces/IStake.sol";
 import {ISubmitErrors, ProposalBody, ProposalInfo, SubmitInfo, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 
-interface SubmitVm {
-    struct Log {
-        bytes32[] topics;
-        bytes data;
-        address emitter;
-    }
-
-    function roll(uint256 blockNumber) external;
-    function warp(uint256 timestamp) external;
-    function prank(address) external;
-    function expectRevert(bytes calldata) external;
-    function pauseGasMetering() external;
-    function resumeGasMetering() external;
-    function recordLogs() external;
-    function getRecordedLogs() external returns (Log[] memory logs);
-}
+import {Vm} from "@forge-std/Vm.sol";
 
 /// @notice Stake stand-in for the two reads Submit performs.
 /// @dev Load-bearing: an explicit per-round record must win over the `_default*` baseline and a
@@ -135,6 +120,35 @@ contract MockExecutor {
     }
 }
 
+contract CreatedRoundObserver {
+    Submit public immutable SUBMIT;
+
+    uint256 public createdRoundObserved;
+    uint256 public submittedRoundObserved;
+
+    constructor(address submitAddress) {
+        SUBMIT = Submit(submitAddress);
+    }
+
+    function onProposalCreated(
+        address tokenAddress,
+        uint256 proposalId,
+        bytes calldata
+    ) external {
+        createdRoundObserved = SUBMIT.proposalCreatedRound(tokenAddress, proposalId);
+    }
+
+    function onProposalSubmitted(
+        address tokenAddress,
+        uint256,
+        uint256 proposalId,
+        uint256,
+        bytes calldata
+    ) external {
+        submittedRoundObserved = SUBMIT.proposalCreatedRound(tokenAddress, proposalId);
+    }
+}
+
 /// @notice Malicious executor: burns every unit of gas its create callback receives.
 /// @dev Load-bearing: the outer call can only fail. Without a callback the same call succeeds,
 ///      so this fixture proves the callback (not the setup) is what reverts the whole call.
@@ -195,7 +209,12 @@ contract ReenteringSubmitter {
 }
 
 contract SubmitTest {
-    SubmitVm private constant vm = SubmitVm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    event ReadGasMeasured(
+        string metric,
+        uint256 gasUsed
+    );
+
+    Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     address private constant TOKEN = address(0xBEEF);
     address private constant TOKEN2 = address(0xCAFE);
     address private constant ALICE = address(0xA11CE);
@@ -314,6 +333,7 @@ contract SubmitTest {
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
         require(proposalId == 1, "wrong proposal id");
         require(submit.isSubmitted(TOKEN, 1, proposalId), "not submitted");
+        require(submit.proposalCreatedRound(TOKEN, proposalId) == 1, "wrong created round");
     }
 
     function testSubmitNewProposalWithCallback() external {
@@ -332,6 +352,7 @@ contract SubmitTest {
         require(executor.lastSubmittedRound() == 1, "wrong first submission round");
         require(keccak256(executor.lastCreationData()) == keccak256(hex"010203"), "creation data");
         require(keccak256(executor.lastSubmitData()) == keccak256(hex"04"), "first submission data");
+        require(submit.proposalCreatedRound(TOKEN, proposalId) == 1, "wrong created round");
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
@@ -341,6 +362,139 @@ contract SubmitTest {
         require(executor.lastSubmitterId() == 2, "wrong later submitter");
         require(keccak256(executor.lastCreationData()) == keccak256(hex"010203"), "original creation data");
         require(keccak256(executor.lastSubmitData()) == keccak256(hex"050607"), "later submission data");
+    }
+
+    function testProposalCreatedRoundIsReadableInsideCallbacks() external {
+        CreatedRoundObserver observer = new CreatedRoundObserver(address(submit));
+        ProposalBody memory body =
+            ProposalBody("Callback", "", address(observer), ExecutorMode.Callback, "");
+
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+
+        require(observer.createdRoundObserved() == 1, "create callback cannot read created round");
+        require(observer.submittedRoundObserved() == 1, "submit callback cannot read created round");
+        require(submit.proposalCreatedRound(TOKEN, proposalId) == 1, "wrong created round");
+    }
+
+    function testProposalCreatedRoundKeepsFirstCreationAcrossIdsRoundsAndResubmission() external {
+        ProposalBody memory body =
+            ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
+
+        uint256 createdBlock = block.number;
+        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        ProposalInfo[] memory infos =
+            submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(firstProposalId));
+        require(infos[0].head.createAtBlock == createdBlock, "creation block changed");
+
+        vm.roll(200);
+        stake.setGovPower(TOKEN, 2, 100);
+        memberNFT.setOwner(2, address(this));
+        uint256 secondProposalId = submit.submitNewProposal(TOKEN, 2, body, "");
+
+        require(submit.proposalCreatedRound(TOKEN, firstProposalId) == 1, "wrong first created round");
+        require(submit.proposalCreatedRound(TOKEN, secondProposalId) == 2, "wrong second created round");
+
+        vm.roll(300);
+        submit.submit(TOKEN, 1, secondProposalId, "");
+        require(
+            submit.proposalCreatedRound(TOKEN, secondProposalId) == 2,
+            "resubmission overwrote created round"
+        );
+    }
+
+    function testProposalCreatedRoundIsScopedByCommunity() external {
+        ProposalBody memory body =
+            ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
+
+        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        vm.roll(200);
+        stake.setGovPower(TOKEN2, 1, 100);
+        stake.setTotalGovPower(TOKEN2, 1000);
+        uint256 secondProposalId = submit.submitNewProposal(TOKEN2, 1, body, "");
+
+        require(firstProposalId == secondProposalId, "fixture should reuse proposal id");
+        require(submit.proposalCreatedRound(TOKEN, firstProposalId) == 1, "wrong first token round");
+        require(submit.proposalCreatedRound(TOKEN2, secondProposalId) == 2, "wrong second token round");
+    }
+
+    function testProposalCreatedRoundDoesNotReadPhase() external {
+        ProposalBody memory body =
+            ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+
+        vm.etch(address(phase), hex"00");
+
+        require(submit.proposalCreatedRound(TOKEN, proposalId) == 1, "created round read phase");
+    }
+
+    function testProposalCreatedRoundRejectsUnassignedIdsLikeProposalExecutor() external {
+        ProposalBody memory body =
+            ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
+        submit.submitNewProposal(TOKEN, 1, body, "");
+
+        uint256[3] memory missing;
+        missing[0] = 0;
+        missing[1] = 2;
+        missing[2] = type(uint256).max;
+        for (uint256 i = 0; i < missing.length; i++) {
+            bytes memory expected = abi.encodeWithSelector(
+                ISubmitErrors.ProposalNotFound.selector,
+                TOKEN,
+                missing[i]
+            );
+            (bool createdRoundOk, bytes memory createdRoundData) = address(submit).call(
+                abi.encodeCall(submit.proposalCreatedRound, (TOKEN, missing[i]))
+            );
+            (bool executorOk, bytes memory executorData) = address(submit).call(
+                abi.encodeCall(submit.proposalExecutor, (TOKEN, missing[i]))
+            );
+            require(!createdRoundOk && keccak256(createdRoundData) == keccak256(expected), "created round error");
+            require(!executorOk && keccak256(executorData) == keccak256(expected), "executor error");
+        }
+    }
+
+    function testProposalCreatedRoundReadIsCheaperThanComposedRead() external {
+        ProposalBody memory body =
+            ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
+
+        vm.cool(address(submit));
+        vm.cool(address(phase));
+        vm.cool(address(stake));
+        vm.cool(address(memberNFT));
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 createGasUsed = vm.lastFrameGas().gasTotalUsed;
+
+        vm.cool(address(submit));
+        uint256 directRound = submit.proposalCreatedRound(TOKEN, proposalId);
+        uint256 directGasUsed = vm.lastFrameGas().gasTotalUsed;
+
+        vm.cool(address(submit));
+        vm.cool(address(phase));
+        ProposalInfo[] memory infos =
+            submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(proposalId));
+        uint256 infoGasUsed = vm.lastFrameGas().gasTotalUsed;
+        uint256 composedRound = phase.phaseAtBlock(infos[0].head.createAtBlock);
+        uint256 phaseGasUsed = vm.lastFrameGas().gasTotalUsed;
+        uint256 composedGasUsed = infoGasUsed + phaseGasUsed;
+
+        require(directRound == composedRound, "direct and composed rounds differ");
+        require(directGasUsed < composedGasUsed, "direct read should be cheaper");
+        emit ReadGasMeasured({
+            metric: "submitNewProposal",
+            gasUsed: createGasUsed
+        });
+        emit ReadGasMeasured({
+            metric: "proposalCreatedRound",
+            gasUsed: directGasUsed
+        });
+        emit ReadGasMeasured({
+            metric: "proposalInfosByProposalIds",
+            gasUsed: infoGasUsed
+        });
+        emit ReadGasMeasured({
+            metric: "phaseAtBlock",
+            gasUsed: phaseGasUsed
+        });
     }
 
     function testSubmissionCallbackFailureRollsBackNewProposalAndRoundSlot() external {
@@ -675,7 +829,7 @@ contract SubmitTest {
 
         vm.recordLogs();
         submit.submitNewProposal(TOKEN, 1, body, "");
-        SubmitVm.Log[] memory logs = vm.getRecordedLogs();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 submittedTopic = keccak256("ProposalSubmitted(address,uint256,uint256,uint256)");
         bytes32 syncedTopic = keccak256("PhaseSynchronized(uint256,uint256,uint256)");
@@ -706,7 +860,7 @@ contract SubmitTest {
         memberNFT.setOwner(3, address(this));
         vm.recordLogs();
         submit.submit(TOKEN, 3, proposalId, "");
-        SubmitVm.Log[] memory logs = vm.getRecordedLogs();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 topic = keccak256("ProposalSubmitted(address,uint256,uint256,uint256)");
         bool found;
         for (uint256 i; i < logs.length; ++i) {
@@ -1359,7 +1513,7 @@ contract SubmitTest {
         uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
 
         bytes32 topic = keccak256("ProposalCreated(address,uint256,uint256,address,uint8,bytes,string,string)");
-        SubmitVm.Log[] memory logs = vm.getRecordedLogs();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
         bool found;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter != address(submit) || logs[i].topics.length == 0) continue;

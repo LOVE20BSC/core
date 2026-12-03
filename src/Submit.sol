@@ -44,6 +44,8 @@ contract Submit is ISubmit {
     mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _submitterIdByProposalId;
     // tokenAddress => round => submitterId => proposalId
     mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _proposalIdBySubmitterId;
+    // tokenAddress => proposalId => createdRound
+    mapping(address => mapping(uint256 => uint256)) internal _proposalCreatedRoundByProposalId;
 
     function currentRound() public view returns (uint256) {
         return IPhase(PHASE_ADDRESS).currentPhase();
@@ -121,7 +123,7 @@ contract Submit is ISubmit {
         _checkSubmitPower(tokenAddress, round, memberId);
         _checkSubmitterQuota(tokenAddress, round, memberId);
 
-        proposalId = _createProposal(tokenAddress, memberId, proposalBody);
+        proposalId = _createProposal(tokenAddress, round, memberId, proposalBody);
 
         _recordSubmission(tokenAddress, round, proposalId, memberId);
         if (proposalBody.executorMode == ExecutorMode.Callback) {
@@ -211,6 +213,14 @@ contract Submit is ISubmit {
         return (body.executor, body.executorMode);
     }
 
+    function proposalCreatedRound(
+        address tokenAddress,
+        uint256 proposalId
+    ) external view returns (uint256 createdRound) {
+        _checkExistingProposal(tokenAddress, proposalId);
+        return _proposalCreatedRoundByProposalId[tokenAddress][proposalId];
+    }
+
     function proposalInfosByProposalIds(
         address tokenAddress,
         uint256[] calldata requestedProposalIds
@@ -291,6 +301,7 @@ contract Submit is ISubmit {
 
     function _createProposal(
         address tokenAddress,
+        uint256 round,
         uint256 memberId,
         ProposalBody calldata proposalBody
     ) internal returns (uint256 proposalId) {
@@ -302,6 +313,7 @@ contract Submit is ISubmit {
         });
 
         _proposals[tokenAddress].push(ProposalInfo({head: head, body: proposalBody}));
+        _proposalCreatedRoundByProposalId[tokenAddress][proposalId] = round;
         _proposalIdsByExecutor[tokenAddress][proposalBody.executor].push(proposalId);
         _proposalIdsByAuthor[tokenAddress][memberId].push(proposalId);
         _proposalIdsByAuthorByExecutor[tokenAddress][memberId][proposalBody.executor].push(proposalId);

@@ -165,6 +165,11 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
         view
         returns (address executor, ExecutorMode executorMode);
 
+    function proposalCreatedRound(
+        address tokenAddress,
+        uint256 proposalId
+    ) external view returns (uint256 createdRound);
+
     function submitInfos(
         address tokenAddress,
         uint256 round,
