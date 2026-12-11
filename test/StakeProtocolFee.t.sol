@@ -479,8 +479,7 @@ contract StakeProtocolFeeTest is Test {
     }
 
     /// @dev Raw pool value of a staker's claim, in the parent token. Deliberately reads the pair
-    ///      rather than `totalStake`, so the protocol's own fee reclassification (an intended
-    ///      skim) does not get mixed into the measurement of the treasury's dilution.
+    ///      rather than `totalStake`, so fee reclassification does not affect this value.
     function _claimValue(uint256 id) internal view returns (uint256) {
         (uint256 shares,,,,,,) = stake.memberStake(address(child), id);
         (uint256 totalShares,,,,,,,) = stake.totalStake(address(child));
@@ -491,7 +490,7 @@ contract StakeProtocolFeeTest is Test {
         return lp * uint256(reserveParent) / pair.totalSupply();
     }
 
-    // ============================================================ 1. the core finding
+    // ============================================================ 1. protocol-fee behavior
 
     struct Snapshot {
         uint256 treasuryLp;
@@ -518,7 +517,7 @@ contract StakeProtocolFeeTest is Test {
     function _run(bool feeOn) internal returns (Snapshot memory snap) {
         _deploy(feeOn, 100_000e18);
 
-        // Alice is the only staker when the fee mint happens: she carries the whole dilution.
+        // Alice is the only staker when the fee mint happens, making the comparison easy to read.
         _stake(alice, aliceId, 20_000e18, 20_000e18);
         // Growth after her deposit, so the next pair.mint owes the protocol 1/6 of it.
         _trade(50_000e18);
@@ -535,8 +534,8 @@ contract StakeProtocolFeeTest is Test {
     }
 
     /// @notice `stakeLiquidity` calls `pair.mint`, and with `feeTo != 0` that call first mints LP to
-    ///         the treasury. Stake only consumes the returned `lpMinted` and never records the
-    ///         treasury's LP, so the cut is paid by whoever already held the community LP.
+    ///         the treasury. Stake predicts this mint in its effective-supply denominator, while
+    ///         its position ledger continues to include only LP held by Stake.
     function testProtocolFeeNoLongerDilutesExistingStakers() public {
         Snapshot memory on = _run(true);
         Snapshot memory off = _run(false);
@@ -557,15 +556,15 @@ contract StakeProtocolFeeTest is Test {
         assertGt(on.treasuryLp, 0, "pair minted LP to the treasury during stakeLiquidity");
         assertEq(off.treasuryLp, 0, "control: nothing minted when feeTo == 0");
 
-        // 1. The treasury's LP is real, and Stake's ledger only ever covers LP Stake holds.
+        // 1. The treasury's LP is real, and Stake's position ledger covers only LP it holds.
         assertEq(on.withdrawableLp + on.feeLp, on.stakeLp, "ledger covers only LP held, treasury excluded");
         assertEq(off.withdrawableLp + off.feeLp, off.stakeLp, "same for the control");
 
-        // 2. The pre-existing staker's claim is no longer reduced by the DEX's cut: Stake strips
-        //    only the LP-attributable 5/6 of the growth, so the treasury's 1/6 stays in the pool.
+        // 2. The pre-existing staker's claim is unaffected by the DEX's cut: Stake accounts for
+        //    the LP that the DEX will mint before reclassifying pool growth.
         assertEq(on.aliceClaimParent, off.aliceClaimParent, "staker claim is protocol-fee independent");
 
-        // 3. Its size is exactly the treasury's pro-rata slice of Alice's share of the pool.
+        // 3. Record the treasury LP's pro-rata pool value for comparison with the staker claim.
         (uint112 r0, uint112 r1,) = pair.getReserves();
         uint256 reserveParent = address(child) == pair.token0() ? r1 : r0;
         uint256 aliceLp = on.stakeLp; // Alice + Bob, and Alice's loss is measured against the pool
@@ -575,8 +574,7 @@ contract StakeProtocolFeeTest is Test {
         console.log("treasury value (parent)    :", treasuryValueParent);
         console.log("alice share of pool (1e18) :", (aliceLp * 1e18) / on.pairSupply);
 
-        // 4. `feeLp` is now *lower* in the feeOn run by exactly the treasury's share: Stake strips
-        //    only what belonged to LPs and leaves the DEX's 1/6 in the pool instead of burning it.
+        // 4. `feeLp` excludes the treasury's share because those LP tokens are not held by Stake.
         assertLt(on.feeLp, off.feeLp, "feeOn strips less: the DEX cut is no longer taken from LPs");
     }
 
@@ -620,10 +618,8 @@ contract StakeProtocolFeeTest is Test {
         if (feeOn == feeOff) console.log("=> treasury mint leaves recorded fees EQUAL");
     }
 
-    /// @notice `_settleFees` and `withdraw` both gate `pair.burn` on `Stake._canBurn`, whose
-    ///         inequality is exact only when `feeTo == 0`. With a protocol fee the pair mints to
-    ///         the treasury *before* dividing, so a burn the guard approved can revert, and because
-    ///         `withdraw` calls `_settleFees` first, the whole withdrawal reverts with it.
+    /// @notice Stake predicts the LP Pair will mint to the treasury before calculating the
+    ///         settlement unit, burnability, or token amounts.
     function testSettlementUnitTracksTheEffectiveSupply() public {
         _deploy(true, 100_000e18);
         _stake(alice, aliceId, 20_000e18, 20_000e18);
@@ -636,27 +632,20 @@ contract StakeProtocolFeeTest is Test {
         uint256 supply = pair.totalSupply();
         uint256 feeLiquidity = _previewFeeLiquidity(r0, r1, supply);
 
-        uint256 settlementUnit = Math.mulDiv(supply, FEE_SETTLEMENT_RATIO, 1e18);
+        uint256 effectiveSupply = supply + feeLiquidity;
+        uint256 settlementUnit = Math.mulDiv(effectiveSupply, FEE_SETTLEMENT_RATIO, 1e18);
         console.log("pair supply                :", supply);
+        console.log("effective supply           :", effectiveSupply);
         console.log("settlementUnit             :", settlementUnit);
         console.log("treasury cut on next burn  :", feeLiquidity);
 
-        // The guard Stake applies to `settlementUnit`.
-        bool guard = settlementUnit * uint256(r0) >= supply && settlementUnit * uint256(r1) >= supply;
-        uint256 denominator = supply + feeLiquidity;
-        bool pays0 = settlementUnit * uint256(r0) / denominator > 0;
-        bool pays1 = settlementUnit * uint256(r1) / denominator > 0;
-        console.log("guard passes               :", guard);
+        bool pays0 = settlementUnit * uint256(r0) / effectiveSupply > 0;
+        bool pays1 = settlementUnit * uint256(r1) / effectiveSupply > 0;
         console.log("burn would pay both sides  :", pays0 && pays1);
-        console.log("guard optimistic by (LP)   :", feeLiquidity);
     }
 
-    /// @notice End-to-end reachability of the guard mismatch. `withdraw` calls `_settleFees`
-    ///         first, and that burn consumes the accrued fee and resets `kLast`, so by the time the
-    ///         member's own LP is burned the treasury cut is zero again: `withdraw` self-heals.
-    ///         The window that remains is `_settleFees`' own burn, reachable only when a reserve is
-    ///         a few hundred wei (the same ~400 wei window the spec already documents for the
-    ///         `pair.burn` floor), which the treasury mint widens by up to 1/6.
+    /// @notice Fuzzes withdrawal outcomes with small amounts and protocol fees enabled, including
+    ///         values near Pair's minimum-output rounding boundary.
     function testFuzzMemberWithdrawSelfHealsThroughSettlement(uint96 deposit, uint64 growth) public {
         deposit = uint96(bound(deposit, 1, 1e12));
         growth = uint64(bound(growth, 1, 1e15));
@@ -675,8 +664,7 @@ contract StakeProtocolFeeTest is Test {
         child.transfer(address(pair), growth);
         pair.sync();
 
-        // `withdraw` either pays out, or is blocked by a *pair* floor. Record which, and whether
-        // the block is the treasury-inflated burn or the documented fee-off path.
+        // `withdraw` either completes and clears the position or reports the failure for review.
         vm.prank(alice);
         try stake.withdraw(address(child), aliceId, type(uint256).max) {
             (uint256 left,,,,,,) = stake.memberStake(address(child), aliceId);
@@ -689,9 +677,8 @@ contract StakeProtocolFeeTest is Test {
         }
     }
 
-    /// @notice The real reachable window: a reserve of a few hundred wei makes `settleFees`' unit
-    ///         pass `_canBurn` while the treasury-inflated denominator floors it to zero. Without a
-    ///         protocol fee the guard and `burn` agree exactly.
+    /// @notice Inspect settlement-unit rounding with a very small reserve while protocol fees are
+    ///         enabled. Both the settlement unit and Pair burn use effective supply.
     function testSettlementGuardWindowAtTinyReserve() public {
         _deploy(true, 1_000_000);
         _stake(alice, aliceId, 1_000, 1_000);
@@ -703,11 +690,13 @@ contract StakeProtocolFeeTest is Test {
         _trade(5_000);
         (r0, r1,) = pair.getReserves();
         uint256 supply = pair.totalSupply();
-        uint256 unit = Math.mulDiv(supply, FEE_SETTLEMENT_RATIO, 1e18);
         uint256 feeLiquidity = _previewFeeLiquidity(r0, r1, supply);
+        uint256 effectiveSupply = supply + feeLiquidity;
+        uint256 unit = Math.mulDiv(effectiveSupply, FEE_SETTLEMENT_RATIO, 1e18);
         console.log("supply / unit / feeLiquidity:", supply, unit, feeLiquidity);
-        console.log("guard: unit*r0 >= supply   :", unit * uint256(r0) >= supply);
-        console.log("guard: unit*r1 >= supply   :", unit * uint256(r1) >= supply);
+        console.log("effective supply            :", effectiveSupply);
+        console.log("burn pays side 0            :", unit * uint256(r0) / effectiveSupply > 0);
+        console.log("burn pays side 1            :", unit * uint256(r1) / effectiveSupply > 0);
         console.log("burn denominator inflated  :", supply + feeLiquidity);
     }
 
@@ -757,18 +746,17 @@ contract StakeProtocolFeeTest is Test {
 
         assertApproxEqRel(offChild, 1e18, 1e15, "feeOff returns the child principal whole");
         assertApproxEqRel(offParent, 1e18, 1e15, "feeOff returns the parent principal whole");
-        // With the pending protocol fee counted in the denominator, Stake strips only the LP's 5/6
-        // of the growth, so the DEX treasury's 1/6 no longer comes out of the principal.
+        // With the pending protocol fee counted in the denominator, the treasury's LP share does
+        // not reduce the staker's principal claim.
         assertApproxEqRel(onChild, 1e18, 1e15, "feeOn returns the child principal whole too");
         assertApproxEqRel(onParent, 1e18, 1e15, "feeOn returns the parent principal whole too");
     }
 
-    // ================================================= 2. the fee ledger never sees it
+    // ================================================= 2. fee ledger accounting
 
-    /// @notice `_previewReclassification` keys on `sqrt(k) * totalLp / pairTotalSupply`. The treasury
-    ///         mint raises `pairTotalSupply` without raising Stake's `totalLp`, so the baseline
-    ///         *falls* and the reclassification branch (increase-only) skips. The value is gone from
-    ///         the stakers but never shows up as `feeLp` either.
+    /// @notice `_previewReclassification` values Stake's LP against `effectiveSupply`, including
+    ///         the protocol-fee LP Pair will mint on the next liquidity operation. The treasury's
+    ///         LP remains outside Stake's position ledger.
     function testProtocolFeeIsAccountedInTheLedger() public {
         _deploy(true, 100_000e18);
         _stake(alice, aliceId, 20_000e18, 20_000e18);
@@ -790,7 +778,7 @@ contract StakeProtocolFeeTest is Test {
 
         assertGt(treasuryMinted, 0, "treasury was paid during the deposit");
         assertGt(feeAfter, 0, "the rest of the growth did get reclassified");
-        // The 1/6 that went to the treasury never enters feeLp: the burn only ever sees Stake's LP.
+        // The treasury's LP never enters feeLp because the ledger tracks only LP held by Stake.
         uint256 totalLp = pair.balanceOf(address(stake));
         (,, uint256 withdrawableNow, uint256 feeNow,,,,) = stake.totalStake(address(child));
         assertEq(withdrawableNow + feeNow, totalLp, "ledger covers only LP Stake actually holds");
@@ -798,17 +786,15 @@ contract StakeProtocolFeeTest is Test {
 
     // ================================================ 3. `_canBurn` guard denominator
 
-    /// @notice `Stake._canBurn` checks `lp * reserve >= pairTotalSupply`, which is the exact
-    ///         integer form of `burn`'s payout being non-zero **only when `feeTo == 0`**. With a
-    ///         protocol fee, `burn` divides by `pairTotalSupply + feeLiquidity`, so the guard is
-    ///         optimistic by exactly the treasury mint.
-    function testFuzzCanBurnGuardNeverApprovesARevertingBurn(uint96 reserveSeed, uint64 growth) public {
+    /// @notice Pair mints pending protocol-fee LP before calculating burn outputs. This fuzz test
+    ///         contrasts the raw-supply boundary with the effective-supply burn denominator.
+    function testFuzzPairBurnUsesSupplyAfterProtocolFeeMint(uint96 reserveSeed, uint64 growth) public {
         reserveSeed = uint96(bound(reserveSeed, 1e6, 1e21));
         growth = uint64(bound(growth, 1e4, reserveSeed / 2));
 
         _deploy(true, reserveSeed);
 
-        // A dust LP position sized so the guard sits exactly on its boundary.
+        // A dust LP position sized so the raw-supply calculation sits exactly on its boundary.
         (uint112 r0, uint112 r1,) = pair.getReserves();
         uint256 supply = pair.totalSupply();
         uint256 dust = (supply - 1) / uint256(r1) + 1; // smallest lp with lp * reserve1 >= supply
@@ -819,15 +805,15 @@ contract StakeProtocolFeeTest is Test {
         (uint112 nr0, uint112 nr1,) = pair.getReserves();
         supply = pair.totalSupply();
 
-        bool guard = dust * uint256(nr0) >= supply && dust * uint256(nr1) >= supply;
+        bool rawSupplyCheck = dust * uint256(nr0) >= supply && dust * uint256(nr1) >= supply;
         uint256 feeLiquidity = _previewFeeLiquidity(nr0, nr1, supply);
         bool paysOut = dust * uint256(nr0) / (supply + feeLiquidity) > 0
             && dust * uint256(nr1) / (supply + feeLiquidity) > 0;
 
-        if (!guard) return;
+        if (!rawSupplyCheck) return;
         if (paysOut) return; // not the window we are looking for
 
-        console.log("guard passes, burn reverts. dust/growth:", dust, growth);
+        console.log("raw supply check passes, burn reverts. dust/growth:", dust, growth);
         console.log("pair supply / treasury fee liquidity   :", supply, feeLiquidity);
         vm.expectRevert(bytes("V2: INSUFFICIENT_LIQUIDITY_BURNED"));
         pair.burn(address(this));
@@ -848,9 +834,9 @@ contract StakeProtocolFeeTest is Test {
         return supply * (rootK - rootKLast) / (rootK * 5 + rootKLast);
     }
 
-    /// @notice The same arithmetic asserted directly, with no fuzzing: the guard's inequality and
-    ///         `burn`'s are different inequalities once `feeTo != 0`.
-    function testCanBurnGuardUsesTheEffectiveSupply() public {
+    /// @notice The same Pair burn-denominator behavior without fuzzing. This tests Pair semantics,
+    ///         while Stake's guard uses the predicted effective supply.
+    function testPairBurnUsesSupplyAfterProtocolFeeMint() public {
         _deploy(true, 1e6);
         uint256 supply = pair.totalSupply();
         (uint112 r0, uint112 r1,) = pair.getReserves();
@@ -867,15 +853,15 @@ contract StakeProtocolFeeTest is Test {
         uint256 feeLiquidity = _previewFeeLiquidity(nr0, nr1, supply);
         assertGt(feeLiquidity, 0, "growth is big enough for a treasury mint");
 
-        bool guard = lp * uint256(nr0) >= supply && lp * uint256(nr1) >= supply;
+        bool rawSupplyCheck = lp * uint256(nr0) >= supply && lp * uint256(nr1) >= supply;
         bool side0Zero = lp * uint256(nr0) / (supply + feeLiquidity) == 0;
         bool side1Zero = lp * uint256(nr1) / (supply + feeLiquidity) == 0;
 
         console.log("lp / supply / feeLiquidity:", lp, supply, feeLiquidity);
-        console.log("guard passes              :", guard);
+        console.log("raw supply check passes   :", rawSupplyCheck);
         console.log("side0 zero after treasury :", side0Zero);
         console.log("side1 zero after treasury :", side1Zero);
-        assertTrue(guard, "guard passes");
+        assertTrue(rawSupplyCheck, "raw supply check passes");
         assertTrue(side0Zero || side1Zero, "but burn would floor a side to zero");
         r0;
     }

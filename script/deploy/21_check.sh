@@ -608,7 +608,7 @@ if [ "$(decimal_cmp "$ACTUAL_LAUNCH_AMOUNT" "$ACTUAL_TOTAL_SHARE")" -lt 0 ]; the
 else
     echo -e "  ${GREEN}✓${NC} LAUNCH_AMOUNT >= TOTAL_SHARE ($ACTUAL_LAUNCH_AMOUNT >= $ACTUAL_TOTAL_SHARE)"
 fi
-# Upper bound mirrors MAX_FEE_SETTLEMENT_RATIO in DeployCore.s.sol: 0.25%, below the pool fee.
+# Upper bound mirrors MAX_FEE_SETTLEMENT_RATIO in DeployCore.s.sol: 0.25% of effective LP supply.
 verify_boundary "FEE_SETTLEMENT_RATIO" "$ACTUAL_FEE_RATIO" "2500000000000000" || ((FAILED+=1))
 
 # Add two non-negative decimal integer strings; digit by digit to avoid 64-bit overflow.

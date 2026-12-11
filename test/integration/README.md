@@ -46,7 +46,7 @@
 **关键集成点**:
 ```
 Mint ↔ Vote: 获取投票数据
-Mint ↔ Submit: 获取提案目标
+Mint ↔ Submit: 查询 Proposal Executor
 Mint ↔ Phase: 检查轮次状态
 Mint ↔ MemberNFT: 验证成员所有权
 Mint ↔ Launch: 更新 launch count

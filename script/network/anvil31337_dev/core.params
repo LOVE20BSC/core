@@ -46,7 +46,7 @@ PROMISED_WAITING_PHASES_MIN=1
 PROMISED_WAITING_PHASES_MAX=100
 BOOST_STAKE_SUPPLY_FACTOR=2
 BOOST_STAKE_MULTIPLIER=5
-# Fee settlement share of the pair's LP supply (1e18 = 100%); must not exceed MAX_FEE_SETTLEMENT_RATIO (0.25%).
+# Fee settlement share of effective LP supply (1e18 = 100%); deployment cap is 0.25%.
 FEE_SETTLEMENT_RATIO=25e14              # 0.25%
 # DEX swap-fee profile, 1e18 fixed point, split by destination. The pair charges their sum; the DEX
 # protocol's share of the sqrt(k) growth is protocol/(lp+protocol). Stake derives its `_mintFee`

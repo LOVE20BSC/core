@@ -14,6 +14,9 @@ lcov.info
 # 敏感部署配置
 .account
 
+# 本地开发台账
+/ledger/
+
 # 本地审计 PoC，不进仓库
 /test/audit/
 

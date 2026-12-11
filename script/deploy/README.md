@@ -116,23 +116,23 @@ BOOST_STAKE_SUPPLY_FACTOR=2                      # 建议 1–10（仅建议，�
 # 单人上限 = 上限基数 × (该治理者有效治理权 / 社区总治理权) × 该倍数（社区层面无聚合上限）
 BOOST_STAKE_MULTIPLIER=5                         # 建议 1–20（仅建议，部署只校验大于 0）
 
-# 单笔手续费结算占 Pair LP 总供应的比例（1e18 = 100%），同时是结算阈值
-FEE_SETTLEMENT_RATIO=25e14   # 0.25%，即上界 MAX_FEE_SETTLEMENT_RATIO（源码常量写作 2.5e15）；每次处理 floor(pairTotalSupply * 该值 / 1e18) 个手续费 LP 最小单位；手续费 LP 不足一个单位时不销毁
+# 单笔结算比例（1e18 = 100%）。按有效供应计算每次处理的手续费 LP 数量及触发阈值。
+FEE_SETTLEMENT_RATIO=25e14   # 0.25%，即标准部署的上限。结算单位 = floor((Pair LP 总供应 + 待铸 DEX 协议费 LP) * 该值 / 1e18)
 ```
 
-上例取正式网络的部署值（同白皮书附录 A）。`script/network/anvil31337_dev/core.params` 是本地测试 profile，为了让阶段与发行节奏在几分钟内跑完，取值刻意不同（如阶段目标 300 秒、每社区次数上限 10000），不要拿它当正式配置。
+上例是参数填写示例。实际值由目标网络的部署配置确定。本地实例的参数见 [`anvil31337_dev/core.params`](../network/anvil31337_dev/core.params)。
 
 值可写成 `<整数>e<指数>`（`1e17` 即 10%）或带下划线的分组写法（`1_000_000`），由 `script/deploy/params.sh` 在载入时展开为十进制再导出。展开是纯词法的：没有键表，新增或删除参数都不需要改载入器；只对整体形如 `<整数>e<整数>` 的值生效，其余原样保留，写错的写法会留给 `vm.envUint` 在广播前报错。尾数必须是不带小数点的整数，`2.5e15` 不会被展开（写成 `25e14`）。行尾 `#` 注释在展开前丢弃。该机制只作用于 `*.params`，`.account` 仍直接 `source`（密码可能含 `#`）。
 
 三个步骤在载入前用 `params_require_values` 按文件断言创世 Merkle Root 与 URI 非空，避免缺键时继承调用方环境变量；其余参数由 `DeployCore` 在广播前校验。
 
-`core.params` 缺任一键，部署会在模拟阶段因读不到环境变量而失败；全部部署期静态参数由 `DeployCore` 在广播前校验，部署后再由 `_validateDeployment` 逐项核对完整绑定图（含 `Launch.MAX_TOKEN_SYMBOL_LENGTH` 与广播前副本相等），`21_check.sh` 独立复核（含首币 `totalSupply`、首币在 `AIRDROP_DISTRIBUTOR_ADDRESS` 的余额、首币的 Merkle Root 与可铸造轮次，以及 `TOKEN_SYMBOL_LENGTH + TEST_PREFIX_BYTES <= MAX_TOKEN_SYMBOL_LENGTH` 的 Test 前缀余量，金额与轮次从链上读取）：MemberNFT 四项非零、Phase 五项非零且 `ADJUST_THRESHOLD <= 1e18`、`0 < LAUNCH_COUNT_THRESHOLD_RATIO <= 1e18`、`MAX_LAUNCH_COUNT/TOKEN_SYMBOL_LENGTH` 非零、`1e18 <= LAUNCH_AMOUNT <= MAX_SUPPLY`、`PROPOSAL_REWARD_MIN_VOTE_RATIO <= 1e18`、两项激励比例之和 `<= 1e18`、`BOOST_STAKE_SUPPLY_FACTOR > 0`（建议 1–10，非校验条件）、`BOOST_STAKE_MULTIPLIER > 0`（建议 1–20，非校验条件）、`0 < SUBMIT_MIN_RATIO <= 1e18`、`PROMISED_WAITING_PHASES_MIN > 0` 且 `<= MAX`、`0 < FEE_SETTLEMENT_RATIO <= 0.25%`（`MAX_FEE_SETTLEMENT_RATIO`）、`GENESIS_AIRDROP_MERKLE_ROOT != 0` 且 `GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS <= 1000`（`AirdropDistributor.MAX_CLAIM_DELAY_ROUNDS`）。合约构造函数只保存配置，不做静态零值校验；依赖代码与派生值由部署脚本核对。
+`core.params` 缺任一键，部署会在模拟阶段因读不到环境变量而失败；全部部署期静态参数由 `DeployCore` 在广播前校验，部署后再由 `_validateDeployment` 逐项核对完整绑定图（含 `Launch.MAX_TOKEN_SYMBOL_LENGTH` 与广播前副本相等），`21_check.sh` 独立复核（含首币 `totalSupply`、首币在预测的 `AirdropDistributor` 地址的余额、首币的 Merkle Root 与可铸造轮次，以及 `TOKEN_SYMBOL_LENGTH + TEST_PREFIX_BYTES <= MAX_TOKEN_SYMBOL_LENGTH` 的 Test 前缀余量，金额与轮次从链上读取）：MemberNFT 四项非零、Phase 五项非零且 `ADJUST_THRESHOLD <= 1e18`、`0 < LAUNCH_COUNT_THRESHOLD_RATIO <= 1e18`、`MAX_LAUNCH_COUNT/TOKEN_SYMBOL_LENGTH` 非零、`1e18 <= LAUNCH_AMOUNT <= MAX_SUPPLY`、`PROPOSAL_REWARD_MIN_VOTE_RATIO <= 1e18`、两项激励比例之和 `<= 1e18`、`BOOST_STAKE_SUPPLY_FACTOR > 0`（建议 1–10，非校验条件）、`BOOST_STAKE_MULTIPLIER > 0`（建议 1–20，非校验条件）、`0 < SUBMIT_MIN_RATIO <= 1e18`、`PROMISED_WAITING_PHASES_MIN > 0` 且 `<= MAX`、`0 < FEE_SETTLEMENT_RATIO <= 0.25%`（`MAX_FEE_SETTLEMENT_RATIO`）、`GENESIS_AIRDROP_MERKLE_ROOT != 0` 且 `GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS <= 1000`（`AirdropDistributor.MAX_CLAIM_DELAY_ROUNDS`）。合约构造函数只保存配置，不做静态零值校验；依赖代码与派生值由部署脚本核对。
 
 `LAUNCH_AMOUNT >= 1e18`（= `AirdropDistributor.TOTAL_SHARE`）是**承重**约束：它是「`claim` 不检查 `amount == 0`」的前提——份额 `share >= 1`、剩余份额 `remainingShare <= 1e18` 时，`amount = floor(balance × share ÷ remainingShare) >= 1`。链下生成器必须把份额精确归一到 `1e18`。
 
 **重要参数说明：**
 - `GENESIS_AIRDROP_MERKLE_ROOT` / `GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS` / `GENESIS_AIRDROP_SNAPSHOT_URI`: 首币空投配置，构造 `AirdropDistributor` 时一次写入；首币 URI 此后不可修改。URI 必须指向本网络的快照，长度不超过 256 字节。`DeployCore` 在广播前复用 `CheckSnapshot` 校验本网络快照的 root、名单数量、重复地址、每条证明和份额总和；链上无法校验整个文件，不能省略该检查
-- `DISTRIBUTOR_ADDRESS` 已删除：首币首批供应的接收方是 `AirdropDistributor`，其地址由部署顺序固定（预测 `nonce+1`）并在部署后 `require` 核对，不再由配置注入。历史 `core.params` 里残留该键不会报错（`params.sh` 无键表），但已无任何读取方
+- 标准部署用 `AirdropDistributor` 接收首币首批供应。脚本按部署者的 `nonce + 1` 预测分发器地址，并核对部署结果。
 - 首币的 minter 自动绑定本次部署的 Mint 地址，部署参数中没有 minter 项。
 - 根父币（WETH）无需配置：`DeployCore` 从 `Router.WETH()` 读取，BSC 主网/测试网即官方 WBNB，Anvil 本地即 dex 部署的 WETH9。
 - `PHASE_ORIGIN_PHASE_BLOCKS`: 以目标链实测出块间隔估算；不要将固定的“3 秒一块”当作发布依据。
@@ -156,7 +156,7 @@ cd core
 
 DEX 使用相邻 `dex/` 仓库自部署的官方 Uniswap V2，Factory 的 `feeTo` 与 `feeToSetter` 均为零。地址应来自该仓库同网络的部署及验收结果，不使用旧 PancakeSwap 配置。
 
-`FEE_SETTLEMENT_RATIO` 是单笔手续费结算占 Pair 的 LP 总供应的比例，同时决定触发阈值和单次处理量，不是交易费率。它以 `1e18` 表示 100%；`21_check.sh` 中的 `ACTUAL_FEE_RATIO` 只是链上读取结果，用于与这个配置值比对。上界是编译期常量 `MAX_FEE_SETTLEMENT_RATIO = 2.5e15`（0.25%，低于池费率），配置值取 `25e14`（0.25%，与白皮书附录 A 一致）。单笔销毁占 Pair LP 总供应的比例恰为该值；卖出量占父币储备的比例相同，成交价相对结算前偏离恰为该值，现货价移动约为其两倍；夹子往返成本为两倍池费，因此只要该值不大于目标池费率，成交价偏离低于一个池费、现货价移动不超过两倍池费，往返无利可图。该值必须不大于目标池费率，否则单笔结算的现货价移动会盖过往返成本、放大夹子敞口。每社区每阶段至多实际结算一次，且单次处理量须足够让 Pair 两侧产出非零数量。手续费 LP 恒不超过社区记账 LP，因此社区质押 LP 占全池比例低于该值时，手续费 LP 通常达不到一个单位，`settleFees` 不实际销毁；这部分手续费仍作为池中 LP 留在合约里，直到社区质押增长。取整边界是例外：`feeLp == floor(pairTotalSupply × 该值 / 1e18)` 时，即使份额低于该比例仍会结算。
+`FEE_SETTLEMENT_RATIO` 是单笔手续费结算占 Pair 有效 LP 供应的比例，同时决定触发阈值和单次处理量，不是交易费率。它以 `1e18` 表示 100%；结算单位为 `floor(effectiveSupply × FEE_SETTLEMENT_RATIO / 1e18)`，其中 `effectiveSupply` 是 Pair 的 LP 总供应加上预计下一次 `mint` / `burn` 时铸出的 DEX 协议费 LP。`21_check.sh` 中的 `ACTUAL_FEE_RATIO` 是从链上读取的配置，用于与参数文件比对。部署脚本将配置限制在 `0 < FEE_SETTLEMENT_RATIO <= MAX_FEE_SETTLEMENT_RATIO`，编译期上限为 `2.5e15`（0.25%），示例配置为 `25e14`。这个校验不比较结算比例与 DEX 交易费率。实际处理量、价格影响和结算是否成功还取决于有效供应、Pair 储备、DEX 费率、待结算手续费及双边取整结果。每社区每阶段最多成功结算一次；结算单位为正、待结算手续费足够且 Pair 两侧预计都有非零产出时才会处理。手续费不足一个结算单位或双侧产出条件不满足时，手续费 LP 留在账本中，之后可再次尝试。[Stake 结算规格](../../docs/specs/04-stake.md#手续费结算与销毁)
 
 ### 分步部署
 
@@ -206,7 +206,7 @@ DEX 使用相邻 `dex/` 仓库自部署的官方 Uniswap V2，Factory 的 `feeTo
 
 ```bash
 LOVE20_TOKEN_ADDRESS=0x...
-AIRDROP_DISTRIBUTOR_ADDRESS=0x...
+AIRDROP_DISTRIBUTOR_ADDRESS=0x... # DeployCore 按部署者 CREATE nonce 预测并写入
 MEMBER_NFT_ADDRESS=0x...
 PHASE_ADDRESS=0x...
 LAUNCH_ADDRESS=0x...
@@ -256,7 +256,7 @@ pnpm sync:network ../core/script/network/anvil31337_dev
 3. **参数检查**: 部署前仔细检查所有参数，特别是供应量和地址
 4. **测试先行**: 生产部署前先在测试网完整测试流程
 5. **鉴权根优先**: 发布前检查项里 `MEMBER_NFT_ADDRESS` 是**首要**核对项。`Launch`、`Stake`、`Submit`、`Vote`、`Mint` 的成员入口都以它的 `ownerOf` 为鉴权判据，绑错不是参数错而是鉴权失效；其余项（比例、供应量、依赖地址）错了至少不会让权限判断失真。`DeployCore` 部署后逐项 require，`21_check.sh` 独立复核，任一不一致即重新部署。
-6. **禁止旧状态迁移**: Phase 与 Submit 的存储布局在本轮提交中已变化（`96f7086` 删除两个观测索引后 Phase 的 `_segment*` 槽位整体前移，`0856c6b` 把 Submit 两个索引 mapping 的值从 2 槽结构改为 `uint256`），只能全新部署；core 无代理/升级机制，禁止把旧部署的存储状态迁移到新字节码。
+6. **部署方式**：Core 合约不使用代理或链上升级机制。协议版本变更需要按本指南部署新合约，并按发布方案处理地址与社区状态。
 
 ## 本地回归
 
