@@ -1,98 +1,29 @@
 # Vote
 
-Vote 管理当前治理 Round 的 Proposal 投票和加速快照。Proposal 的创建与推举由 [Submit](05-submit.md) 管理，Round 边界见 [Phase](03-phase.md#治理-round)。
+Vote 记录每个社区 Token、治理轮、成员身份及 Proposal 的投票。每个治理轮等于当前 Phase；Proposal 创建和每轮推举由 [Submit](05-submit.md) 负责。协议按投票票数分配投票激励，并按投票时记录的加速质押快照分配加速激励。
 
-## 投票和加速快照
+## 投票资格与票数
 
-- 票数累加到 `_voteAmountByMemberId[tokenAddress][round][memberId]`。每次调用 `vote` 时读取一次成员当前治理权，作为该批票的数量上限。检查本轮已投的票数加上本批票数。治理权随后变化时，已经投出的票数按原数结算。下一轮从零累计，按届时的治理权重新计算上限。
-- Vote 按 `tokenAddress + round + memberId` 保存已计入的加速快照，同时维护其总和 `_totalVoterBoostByRound[tokenAddress][round]`。首次投票计入成员快照，再次投票仅补记当前质押高于已记值的正增量，不重复计入整份快照；未增加时不更新。
-- 质押增加但没有后续投票，不更新 Vote 快照。Round 结束后成员快照与总量冻结；Mint 的 `voterBoost` 和 `totalVoterBoost` 都从 Vote 读取，不能用 Stake 的最新余额替换其中一项。
-- Vote 记录每个 Proposal 收到的票数、全社区本轮实投总票数和有票 Proposal 列表。Mint 按实投总票数计算门槛与份额，首笔投票在同一交易内触发本轮激励池预留。
-- 批量投票或 Executor 回调失败时，对应外层交易整体回滚。
+投票者必须是指定 MemberNFT `memberId` 的当前所有者。一次 `vote` 调用须至少包含一个 Proposal ID；票数数组与 ID 数组等长；投票数据数组可为空，非空时长度也须相等。
 
-## 读取来源
+每笔 `vote` 调用开始时，Vote 读取一次成员在当前治理轮的治理权，作为本批所有提案共用的累计票数上限。每项新增票数必须大于零；本批逐项累加后的成员当轮总票数不得超过该上限。治理权后来变化不改写既有票数；后续 `vote` 调用按新读取的治理权检查已有累计票数。下一轮的票数独立累计。
 
-| 本合约需要的值 | 来源 |
-| --- | --- |
-| 当前 Round | `IPhase(PHASE_ADDRESS).currentPhase()` |
-| 成员身份 | `IMemberNFT(MEMBER_NFT_ADDRESS).ownerOf(memberId)` |
-| 本轮票上限 | `IStake(STAKE_ADDRESS).govPower(tokenAddress, currentRound, memberId)` |
-| 加速快照 | `IStake(STAKE_ADDRESS).validBoostShares(tokenAddress, round, memberId)` |
-| 推举状态 | `ISubmit(SUBMIT_ADDRESS).isSubmitted(tokenAddress, round, proposalId)` |
-| 回调目标与模式 | `ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId)` |
+每个被投 Proposal 必须已在当前轮推举。过去轮次的推举不沿用到本轮。
 
-票上限每笔投票只读一次，不随批量长度重复读取；快照与推举状态逐笔读取。快照只在当前 Round 读取，未来 Round 由 Stake 回滚 `RoundNotStarted(requestedRound, currentRound)`，而 Vote 本身只在当前 Round 投票。
+## 加速质押快照
 
-## 校验顺序
+对批次中的每一笔有效 Proposal 投票，Vote 单独读取 Stake 当前轮该成员的有效加速质押份额。成员当轮快照只增不减：首次记录写入读到的全值，之后仅将高于既有快照的正增量加到成员和社区快照总量；不变或下降不更新。由于读取发生在逐项处理过程中，前一项 Executor Callback 若改变了仓位，会影响同一批后续 Proposal 读取的快照；单纯追加质押而不再投票不会改变快照。
 
-`vote` 的校验与写入顺序，任一步回滚整笔：
+治理轮结束后该轮快照不再改变。Mint 按成员快照占社区快照总量的比例分配加速激励，不以轮末 Stake 当前余额替换已记录快照。
 
-1. **持有权**：`IMemberNFT.ownerOf(memberId) == msg.sender`（`NotMemberOwner(memberId)`）；`memberId` 不存在时由 `ownerOf` 抛出 `ERC721NonexistentToken(memberId)`
-2. **形状**：`proposalIds` 非空（`ProposalIdsEmpty()`），`voteAmounts` 与 `proposalIds` 等长（`ProposalVoteAmountsLengthMismatch`），`voteData` 为空数组或与 `proposalIds` 等长（`VoteDataLengthMismatch`）
-3. **资格**。取当前 Round 和成员治理权，治理权为零回滚 `ZeroGovPower`。这一读数作为整批投票的上限，与 `maxVoteAmount(tokenAddress, memberId)` 使用相同来源。
-4. 逐 Proposal 处理（复用第 3 步的 Round 与票上限）：
-   1. **票数**：本次增量为正（`ZeroVoteAmount(tokenAddress, round, proposalId)`）
-   2. **存在性与回调目标**：读 `Submit.proposalExecutor(tokenAddress, proposalId)`；未分配 ID 由 Submit 透传 `ProposalNotFound(tokenAddress, proposalId)`。返回的 `executor` / `executorMode` 复用到本笔回调，不再二次读取
-   3. **推举状态**：本轮已推举（`ProposalNotSubmitted(tokenAddress, round, proposalId)`）
-   4. 记录加速快照：首投记全量，后续只补正增量
-   5. **额度**：先算加上本笔后的成员累计票数，超过票上限回滚（`VoteLimitExceeded(tokenAddress, round, memberId, cumulativeVoteAmount, maxVoteAmount)`，`cumulativeVoteAmount` 为加上本笔后的成员累计票数）
-   6. 累加票数，维护本轮有票 Proposal、投票者集合及按 Executor 查询的索引
-   7. 若该社区当轮累计票数从零变为正，调用 `MINT_ADDRESS` 对应的 Mint 预留当轮激励
-   8. 发出 `VoteCast` 事件（含本次 `voteAmount`、该成员本轮后置累计 `voteAmountTotal`、该轮后置总量 `totalVoteAmount`，以及成员加速快照 `voterBoost` 与全局 `totalVoterBoost`）
-   9. `Callback` 且 `executor` 非零时回调 `IProposalExecutor.onProposalVoted`，失败回滚整笔
+## 激励预留与回调
 
-额度按整批累计判定：同一批里先投的票数计入后投的判定基准，超过上限的那笔回滚整批。
+社区该轮累计票数首次从零变为正数时，Vote 在该笔投票交易中调用 Mint 预留治理激励和提案激励。预留失败会回滚投票。该社区该轮其余投票不会重复预留。
 
-上述回滚都发生在 `voteAmounts` 循环内，载荷携带逐笔上下文的错误因此能定位到具体 Proposal 或累计值，而不是只报一个批次级错误。
+逐项更新票数和查询记录后，Callback 模式同步调用 Proposal 绑定的 Executor `onProposalVoted`，提供本次票数增量及相应 `voteData`；`voteData` 数组为空时向每个调用传空字节。NoCallback 模式不执行外部调用。任一提案未推举、投票无效、超限或回调失败时，整批交易回滚，包括批次中此前完成的写入和回调效果。
 
-构造函数保存依赖地址，并将 `mintAddress` 固定为 `MINT_ADDRESS`。部署脚本在创建 Vote 时传入预测的 Mint 地址。Mint 部署完成后，`DeployCore` 和 `21_check.sh` 检查各依赖的代码和绑定，并核对 `Vote.MINT_ADDRESS()` 与 `Mint.VOTE_ADDRESS()` 互相指向。
+函数、事件及错误 ABI 见 [`IVote.sol`](../../src/interfaces/IVote.sol)；回调 ABI 见 [`IProposalExecutor.sol`](../../src/interfaces/IProposalExecutor.sol)。投票查询按社区和轮次隔离；分页结果按首次记录顺序返回。
 
-## 接口
+## 验收
 
-`Vote` 的业务主体为 `memberId`。`vote` 逐提案处理票数增量，并按提案模式决定是否回调。完整 ABI 见 [`IVote.sol`](../../src/interfaces/IVote.sol)。
-
-三个分页入口分别是 `votedProposalIds`（本轮有票 Proposal）、`votedProposalIdsByMemberId`（成员本轮投过的 Proposal，票数随 id 一起返回）、`voterIdsByProposalId`（Proposal 的投票者）。按指定 id 批量取票数走 `voteAmountsByMemberIdByProposalIds`。
-
-`votedProposalIdsByExecutor` 按 Executor 查询某社区一轮内收到过票的 Proposal，按该 Proposal 当轮首次收票的顺序排列。`votedProposalIdsByMemberIdByExecutor` 限定为指定成员投过的 Proposal，按该成员当轮首次投给各 Proposal 的顺序排列，并逐项返回成员对该 Proposal 的当轮累计票数。重复投票累加票数，每个 Proposal 在对应列表中只出现一次。
-
-两条查询都按 Proposal 保存的 Executor 地址匹配，涵盖 `Callback` 和 `NoCallback`。`totalCount` 为匹配的 Proposal 数量，`limit = 0` 或 `offset` 越界时只返回总数。未匹配任何 Proposal 时返回空数组与总数 `0`。`reverse = true` 按对应列表的逆序分页。
-
-`isRoundEnded(0)` 返回 `false`。投票调用者须持有 `memberId`，提案须已在当前轮推举，每笔票数须为正。`voteData[i]` 是传给 `proposalIds[i]` 的一段 `bytes`。传 `[]` 表示每个回调都收到 `0x`。`Callback` 提案按输入顺序收到对应数据，业务解析由 Executor 完成。批量大小由区块 Gas 决定，调用方可分批提交。
-
-## 事件与错误
-
-事件与错误定义见 [`IVote.sol`](../../src/interfaces/IVote.sol)。
-
-`VoteCast` 的载荷分三组：本次增量 `voteAmount`；票数后置锚点 `voteAmountTotal`（该成员本轮累计，等于 `voteAmountByMemberId`）与 `totalVoteAmount`（该轮总量，等于 `totalVoteAmount`）；加速快照 `voterBoost`（成员本轮已记值）与 `totalVoterBoost`（本轮合计）。两个票数锚点让单条日志即可对账，无需重放整轮投票。
-
-| 错误 | 触发条件 |
-| --- | --- |
-| `NotMemberOwner(uint256 memberId)` | `ownerOf(memberId) != msg.sender`；`memberId` 不存在时由 MemberNFT 回滚 `ERC721NonexistentToken` |
-| `ZeroGovPower` | 成员当前治理权为零 |
-| `ProposalIdsEmpty()` | `proposalIds` 为空 |
-| `ProposalVoteAmountsLengthMismatch(uint256 proposalIdsLength, uint256 voteAmountsLength)` | `voteAmounts` 与 `proposalIds` 不等长 |
-| `VoteDataLengthMismatch` | `voteData` 非空且与 `proposalIds` 不等长 |
-| `ProposalNotSubmitted(address tokenAddress, uint256 round, uint256 proposalId)` | 该 Proposal 已分配但本轮未推举 |
-| `ZeroVoteAmount(address tokenAddress, uint256 round, uint256 proposalId)` | 该笔票数为零 |
-| `VoteLimitExceeded(address tokenAddress, uint256 round, uint256 memberId, uint256 cumulativeVoteAmount, uint256 maxVoteAmount)` | 成员本轮累计票数超过票上限；`cumulativeVoteAmount` 为加上该笔后的累计值 |
-
-未提交 Proposal、票数超额、零票、批次长度不合法或回调失败时，整笔投票回滚。
-
-### 透传来源
-
-| 来源 | 可能出现的 selector | 说明 |
-| --- | --- | --- |
-| `ISubmit.proposalExecutor` | `ProposalNotFound(address,uint256)` | 每笔投票的存在性读取；Vote 不重复声明 |
-| `IMemberNFT.ownerOf` | `ERC721NonexistentToken(uint256)` | `onlyMemberOwner`；`memberId` 不存在时先于 `NotMemberOwner` |
-| `IProposalExecutor.onProposalVoted` | 任意 revert data | 第三方回调；失败整笔回滚 |
-| `IStake.govPower`、`validBoostShares` | 依赖自身错误 | 传当前轮，正常路径不触发；异常读取按 [`error-standards.md`](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/error-standards.md) 的「七、外部调用」冒泡 |
-
-## Executor 回调
-
-回调接口见 [`IProposalExecutor.sol`](../../src/interfaces/IProposalExecutor.sol)。
-
-`voteAmount` 是本次增量。回调收到该提案对应的一段 `bytes`，由 Executor 解释。`Callback` 模式即使数据为 `0x` 也调用。Vote 先写入投票状态，再调用 Executor，失败则一并回滚。
-
-每次调用 `vote` 都按该调用开始时读取的治理权限制本轮累计票数。回调期间再调用 `vote` 时也会重新读取，已记录的票数会计入累计值。
-
-Mint 的 `voterBoost` / `totalVoterBoost` 直接取 Vote 的同名冻结快照。验收见 [Core 验收](09-testing.md)。
+需覆盖调用级票数上限、同批多提案逐项累计、治理权变动不回写旧票、快照只增不减且按 Proposal 逐项读取、首票预留、Callback 重入/失败及整批回滚。

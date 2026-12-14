@@ -1,21 +1,32 @@
 # Core 规格
 
-Core 定义治理、统一身份、时间线和基础子币发射。按编号阅读；标为“待确认”的规则尚不能作为实现定案。
+本目录按协议规则描述 Core 的外部行为，目标是让独立开发者可据此实现与协议一致的合约。规则不逐行翻译当前实现；ABI 以接口声明为准，网络参数以部署配置为准，测试用于验证规则而不代替规则。
 
-| 文档 | 职责 |
+## 按协议流程
+
+| 阶段 | 规格 |
 | --- | --- |
-| [00-protocol-model.md](00-protocol-model.md) | 协议模型、组件与部署参数 |
-| [01-common-rules.md](01-common-rules.md) | 主体、编号、精度和安全约束 |
-| [02-member-nft.md](02-member-nft.md) | 身份、名称、铸造费用 |
-| [03-phase.md](03-phase.md) | 阶段、同步观测和动态校准 |
-| [04-stake.md](04-stake.md) | 质押、手续费、解锁与融合 |
-| [05-submit.md](05-submit.md) | Proposal 创建、推举与 Submit 回调 |
-| [06-vote.md](06-vote.md) | Proposal 投票、快照与 Vote 回调 |
-| [07-mint.md](07-mint.md) | 激励准备、铸造、销毁 |
-| [08-launch.md](08-launch.md) | Launch 构造函数首币部署、LOVE20Token 创建、发射次数账本、代币登记与查询 |
-| [09-testing.md](09-testing.md) | 验收 |
-| [10-airdrop-distributor.md](10-airdrop-distributor.md) | 首币与普通发射的 Merkle 快照分发、空投铸造与轮次延迟 |
+| 协议对象与共同约定 | [00 · 协议模型](00-protocol-model.md)、[01 · 共同规则](01-common-rules.md) |
+| 创建成员身份 | [MemberNFT](02-member-nft.md) |
+| 阶段与治理时间 | [Phase](03-phase.md) |
+| 质押、治理权与退出 | [Stake](04-stake.md) |
+| 创建和推举提案 | [Submit](05-submit.md) |
+| 投票与快照 | [Vote](06-vote.md) |
+| 激励预留与结算 | [Mint](07-mint.md) |
+| 子币发射与次数 | [Launch / LOVE20Token](08-launch.md) |
+| Merkle 份额领取 | [AirdropDistributor](09-airdrop-distributor.md) |
 
-建议阅读顺序：协议模型、身份与时间、质押、推举与投票、激励、发射和验收。该阅读顺序不等于部署顺序，部署顺序固定为 `Phase → AirdropDistributor → Launch → MemberNFT → Stake → Submit → Vote → Mint`，见 Launch。
+## 从合约查规则
 
-[跨仓领域上下文](https://github.com/LOVE20BSC/matt-gov/blob/main/CONTEXT.md) · [历史迁移差异](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/specs/CHANGES-core.md) · [ABI 接口](../../src/interfaces)
+| 自有生产合约 | 规格 |
+| --- | --- |
+| `MemberNFT` | [MemberNFT](02-member-nft.md) |
+| `Phase` | [Phase](03-phase.md) |
+| `Stake`、`StakeRoundHistory` | [Stake](04-stake.md) |
+| `Submit` | [Submit](05-submit.md) |
+| `Vote` | [Vote](06-vote.md) |
+| `Mint` | [Mint](07-mint.md) |
+| `Launch`、`LOVE20Token` | [Launch / LOVE20Token](08-launch.md) |
+| `AirdropDistributor` | [AirdropDistributor](09-airdrop-distributor.md) |
+
+接口声明位于 [`src/interfaces/`](../../src/interfaces/)。模块规格链接对应测试套件；测试通过记录关联代码提交或 CI 运行。第三方 DEX 兼容要求见 [Compatibility 规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。跨仓部署与发布证据见 [Matt-Gov 组织验收](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/acceptance.md)。首币历史份额来源见[公共公平发射说明](https://github.com/LOVE20BSC/docs/blob/main/core/fair-launch.md)。
