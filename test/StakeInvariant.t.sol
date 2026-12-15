@@ -294,13 +294,13 @@ contract StakeInvariantTest {
         assert(stake.totalGovPower(address(token), round) == sum);
     }
 
-    function invariant_ValidBoostSharesMatchMemberSum() public view {
+    function invariant_BoostPowerMatchMemberSum() public view {
         uint256 round = phase.currentPhase();
         uint256 sum;
         for (uint256 i = 0; i < MEMBER_COUNT; i++) {
-            sum += stake.validBoostShares(address(token), round, _memberIds[i]);
+            sum += stake.boostPower(address(token), round, _memberIds[i]);
         }
-        assert(stake.totalValidBoostShares(address(token), round) == sum);
+        assert(stake.totalBoostPower(address(token), round) == sum);
     }
 
     /// @notice Both cumulative ledgers are monotone by construction, so their difference is never
@@ -313,8 +313,8 @@ contract StakeInvariantTest {
                     >= stake.totalGovPowerRemoved(address(token), round)
             );
             assert(
-                stake.totalValidBoostSharesAdded(address(token), round)
-                    >= stake.totalValidBoostSharesRemoved(address(token), round)
+                stake.totalBoostPowerAdded(address(token), round)
+                    >= stake.totalBoostPowerRemoved(address(token), round)
             );
         }
     }
@@ -327,7 +327,7 @@ contract StakeInvariantTest {
             (, , , uint256 unlockRequestPhase,,,) = stake.memberStake(address(token), _memberIds[i]);
             if (unlockRequestPhase == 0) continue;
             assert(stake.govPower(address(token), round, _memberIds[i]) == 0);
-            assert(stake.validBoostShares(address(token), round, _memberIds[i]) == 0);
+            assert(stake.boostPower(address(token), round, _memberIds[i]) == 0);
         }
     }
 
@@ -371,7 +371,7 @@ contract StakeInvariantTest {
         invariant_AccountedLpWithinHeldBalance();
         invariant_PrincipalLedgerWithinHeldTokens();
         invariant_GovPowerMatchMemberSum();
-        invariant_ValidBoostSharesMatchMemberSum();
+        invariant_BoostPowerMatchMemberSum();
         invariant_RemovedNeverExceedsAdded();
         invariant_UnlockZeroesTheCurrentRound();
         invariant_BoostDoesNotMintVotesWithoutLiquidity();

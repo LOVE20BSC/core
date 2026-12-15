@@ -149,7 +149,7 @@ govPower = liquidityShares × promisedWaitingPhases
 memberBoost = Vote.voterBoost(tokenAddress, round, memberId)
 ```
 
-Vote 在投票时读取 `Stake.validBoostShares` 并记录该轮加速份额。
+Vote 在投票时读取 `Stake.boostPower` 并记录该轮加速份额。
 
 ## 7. 测试场景数学模型
 

@@ -43,7 +43,7 @@ contract Vote is IVote {
     // tokenAddress => round => proposalId => memberIds
     mapping(address => mapping(uint256 => mapping(uint256 => uint256[]))) internal _voterIdsByProposalId;
 
-    // tokenAddress => round => memberId => boostShares at first vote in round
+    // tokenAddress => round => memberId => boost power snapshot for the round
     mapping(address => mapping(uint256 => mapping(uint256 => uint256))) internal _voterBoostByMemberId;
     // tokenAddress => round => totalVoterBoost
     mapping(address => mapping(uint256 => uint256)) internal _totalVoterBoostByRound;
@@ -263,7 +263,7 @@ contract Vote is IVote {
         {
             uint256 currentVoterBoost = _voterBoostByMemberId[tokenAddress][round][memberId];
             // forge-lint: disable-next-item(calls-loop)
-            uint256 actualVoterBoost = IStake(STAKE_ADDRESS).validBoostShares(tokenAddress, round, memberId);
+            uint256 actualVoterBoost = IStake(STAKE_ADDRESS).boostPower(tokenAddress, round, memberId);
 
             if (currentVoterBoost == 0) {
                 _voterBoostByMemberId[tokenAddress][round][memberId] = actualVoterBoost;

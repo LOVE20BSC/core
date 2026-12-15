@@ -145,7 +145,7 @@ interface IStakeEvents {
         uint256 govPower,
         uint256 boostShares,
         uint256 totalBoostShares,
-        uint256 totalValidBoostShares,
+        uint256 totalBoostPower,
         uint256 totalGovPower
     );
     event Unstaked(
@@ -156,7 +156,7 @@ interface IStakeEvents {
         uint256 govPowerRemoved,
         uint256 liquidityShares,
         uint256 boostShares,
-        uint256 totalValidBoostShares,
+        uint256 totalBoostPower,
         uint256 totalGovPower
     );
     event StakeWithdrawn(
@@ -297,12 +297,12 @@ interface IStake is IStakeErrors, IStakeEvents {
             uint256 firstGovPowerRound
         );
     function canWithdraw(address tokenAddress, uint256 memberId) external view returns (bool);
-    function validBoostShares(
+    function boostPower(
         address tokenAddress,
         uint256 round,
         uint256 memberId
     ) external view returns (uint256);
-    function totalValidBoostShares(address tokenAddress, uint256 round) external view returns (uint256);
-    function totalValidBoostSharesAdded(address tokenAddress, uint256 round) external view returns (uint256);
-    function totalValidBoostSharesRemoved(address tokenAddress, uint256 round) external view returns (uint256);
+    function totalBoostPower(address tokenAddress, uint256 round) external view returns (uint256);
+    function totalBoostPowerAdded(address tokenAddress, uint256 round) external view returns (uint256);
+    function totalBoostPowerRemoved(address tokenAddress, uint256 round) external view returns (uint256);
 }

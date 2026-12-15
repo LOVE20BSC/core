@@ -61,7 +61,7 @@ proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 
 取消表示解除未用额度的预留，不是从 Token 供应或成员余额销毁代币。只有取消额度记入 `totalRewardBurned` 并返回可用额度。
 
-- **无有效加速快照**：轮次结束后，任何人可调用 `burnUnusedBoostReward`。仅当治理池非零且该轮 Vote 快照总加速份额为零时，取消治理池中加速部分；其余情形不改变状态。取消后可重试但不会重复计账。
+- **无加速权快照**：轮次结束后，任何人可调用 `burnUnusedBoostReward`。仅当治理池非零且该轮 Vote 快照总加速份额为零时，取消治理池中加速部分；其余情形不改变状态。取消后可重试但不会重复计账。
 - **未达标提案**：轮次结束后，任何人可逐项调用 `burnProposalReward` 取消有票但低于门槛的 Proposal 份额。零票和已达标 Proposal 不由此入口取消。每项份额按原始提案池和总票数独立向下取整。
 - **尾差释放**：当所有有票且未达标 Proposal 的票数累计处理量等于该轮总票数时，取消提案池扣除已逐项取消额度后的剩余尾差。若仍有达标 Proposal，未达标份额处理完不会取消达标份额。
 - **未领取激励**：已达标提案激励没有超时取消入口；其 Executor 未调用铸造时，对应未结预留继续占用额度。

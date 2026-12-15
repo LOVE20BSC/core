@@ -369,7 +369,7 @@ contract StakeTest {
         uint256 govPower;
         uint256 boostShares;
         uint256 totalBoostShares;
-        uint256 totalValidBoostShares;
+        uint256 totalBoostPower;
         uint256 totalGovPower;
     }
 
@@ -1732,7 +1732,7 @@ contract StakeTest {
     function testBoostHistoryTracking() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
-        uint256 boostBefore = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostBefore = stake.boostPower(address(childToken), 1, memberId1);
         require(boostBefore == 0, "Should have no boost initially");
 
         // Add boost
@@ -1741,10 +1741,10 @@ contract StakeTest {
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
 
-        uint256 boostAfter = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostAfter = stake.boostPower(address(childToken), 1, memberId1);
         require(boostAfter == 500e18, "Should track boost shares");
         require(
-            stake.totalValidBoostShares(address(childToken), 1) == boostAfter,
+            stake.totalBoostPower(address(childToken), 1) == boostAfter,
             "the only booster's valid shares are the community total"
         );
 
@@ -1787,7 +1787,7 @@ contract StakeTest {
         );
     }
 
-    function testValidBoostSharesLedgerSplitsIntoAddedAndRemoved() external {
+    function testBoostPowerLedgerSplitsIntoAddedAndRemoved() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
         vm().prank(owner1);
         childToken.approve(address(stake), 100e18);
@@ -1801,15 +1801,15 @@ contract StakeTest {
         stake.stakeBoost(address(childToken), 100e18, 10, memberId2, type(uint256).max);
 
         uint256 round = phase.currentPhase();
-        require(stake.totalValidBoostSharesAdded(address(childToken), round) == 200e18, "added is the sum");
-        require(stake.totalValidBoostSharesRemoved(address(childToken), round) == 0, "nothing removed yet");
+        require(stake.totalBoostPowerAdded(address(childToken), round) == 200e18, "added is the sum");
+        require(stake.totalBoostPowerRemoved(address(childToken), round) == 0, "nothing removed yet");
 
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
-        require(stake.totalValidBoostSharesRemoved(address(childToken), round) == 100e18, "removed is the unlock");
-        require(stake.totalValidBoostShares(address(childToken), round) == 100e18, "total is added minus removed");
-        require(stake.validBoostShares(address(childToken), round, memberId1) == 0, "the unlocked member is out");
-        require(stake.validBoostShares(address(childToken), round, memberId2) == 100e18, "the other keeps its own");
+        require(stake.totalBoostPowerRemoved(address(childToken), round) == 100e18, "removed is the unlock");
+        require(stake.totalBoostPower(address(childToken), round) == 100e18, "total is added minus removed");
+        require(stake.boostPower(address(childToken), round, memberId1) == 0, "the unlocked member is out");
+        require(stake.boostPower(address(childToken), round, memberId2) == 100e18, "the other keeps its own");
     }
 
     function testGovPowerHistoryKeepsPastRounds() external {
@@ -1849,7 +1849,7 @@ contract StakeTest {
 
         // Every point-in-time read is gated the same way, so no getter can report the latest record as
         // if it belonged to a round that has not started.
-        bytes4[2] memory memberScoped = [stake.govPower.selector, stake.validBoostShares.selector];
+        bytes4[2] memory memberScoped = [stake.govPower.selector, stake.boostPower.selector];
         for (uint256 i; i < memberScoped.length; ++i) {
             _expectRevertData(
                 address(stake),
@@ -1863,9 +1863,9 @@ contract StakeTest {
             stake.totalGovPower.selector,
             stake.totalGovPowerAdded.selector,
             stake.totalGovPowerRemoved.selector,
-            stake.totalValidBoostShares.selector,
-            stake.totalValidBoostSharesAdded.selector,
-            stake.totalValidBoostSharesRemoved.selector
+            stake.totalBoostPower.selector,
+            stake.totalBoostPowerAdded.selector,
+            stake.totalBoostPowerRemoved.selector
         ];
         for (uint256 i; i < communityScoped.length; ++i) {
             _expectRevertData(
@@ -2238,14 +2238,14 @@ contract StakeTest {
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
 
-        uint256 boostAtRound1 = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostAtRound1 = stake.boostPower(address(childToken), 1, memberId1);
         require(boostAtRound1 == 500e18, "Should have boost at round 1");
 
         // Move to round 5
         phase.setPhase(5);
 
         // Query completed round 1
-        uint256 boostStillAtRound1 = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostStillAtRound1 = stake.boostPower(address(childToken), 1, memberId1);
         require(boostStillAtRound1 == 500e18, "Should still have boost at round 1");
     }
 
@@ -2262,7 +2262,7 @@ contract StakeTest {
         phase.setPhase(5);
 
         // Query round 3 (no record, should return latest not later than round 3)
-        uint256 boostAtRound3 = stake.validBoostShares(address(childToken), 3, memberId1);
+        uint256 boostAtRound3 = stake.boostPower(address(childToken), 3, memberId1);
         require(boostAtRound3 == 500e18, "Should return latest boost not later than round 3");
     }
 
@@ -2280,7 +2280,7 @@ contract StakeTest {
         stake.unstake(address(childToken), memberId1);
 
         // Query should return 0
-        uint256 boostAfterUnstake = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostAfterUnstake = stake.boostPower(address(childToken), 1, memberId1);
         require(boostAfterUnstake == 0, "Should return 0 after unstake");
     }
 
@@ -2371,14 +2371,14 @@ contract StakeTest {
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
 
-        uint256 boostBefore = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostBefore = stake.boostPower(address(childToken), 1, memberId1);
         require(boostBefore == 500e18, "Should have 500 boost");
 
         // Unstake decreases boost history
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
 
-        uint256 boostAfterUnstake = stake.validBoostShares(address(childToken), 1, memberId1);
+        uint256 boostAfterUnstake = stake.boostPower(address(childToken), 1, memberId1);
         require(boostAfterUnstake == 0, "Boost should be removed from history");
     }
 
@@ -2390,8 +2390,8 @@ contract StakeTest {
         vm().prank(owner1);
         stake.stakeBoost(address(childToken), 500e18, 10, memberId1, type(uint256).max);
 
-        uint256 sourceBoostBefore = stake.validBoostShares(address(childToken), 1, memberId1);
-        uint256 targetBoostBefore = stake.validBoostShares(address(childToken), 1, memberId3);
+        uint256 sourceBoostBefore = stake.boostPower(address(childToken), 1, memberId1);
+        uint256 targetBoostBefore = stake.boostPower(address(childToken), 1, memberId3);
         require(sourceBoostBefore == 500e18, "Source should have boost");
         require(targetBoostBefore == 0, "Target should have no boost");
 
@@ -2400,17 +2400,17 @@ contract StakeTest {
         vm().prank(owner1);
         stake.mergeStake(address(childToken), memberId1, memberId3);
 
-        uint256 sourceBoostAfter = stake.validBoostShares(address(childToken), 20, memberId1);
-        uint256 targetBoostAfter = stake.validBoostShares(address(childToken), 20, memberId3);
+        uint256 sourceBoostAfter = stake.boostPower(address(childToken), 20, memberId1);
+        uint256 targetBoostAfter = stake.boostPower(address(childToken), 20, memberId3);
 
         require(sourceBoostAfter == 0, "Source boost should be moved");
         require(targetBoostAfter == 500e18, "Target should receive boost");
         require(
-            stake.totalValidBoostSharesAdded(address(childToken), 20) == sourceBoostBefore,
+            stake.totalBoostPowerAdded(address(childToken), 20) == sourceBoostBefore,
             "moving boost does not add to community history"
         );
         require(
-            stake.totalValidBoostSharesRemoved(address(childToken), 20) == 0,
+            stake.totalBoostPowerRemoved(address(childToken), 20) == 0,
             "moving boost does not remove from community history"
         );
     }
@@ -2815,7 +2815,7 @@ contract StakeTest {
         stake.stakeBoost(address(childToken), 25e18, 10, memberId2, type(uint256).max);
 
         // A member that unlocks before the measured call keeps `totalBoostShares` and
-        // `totalValidBoostShares` apart: the balance still counts it, the round history does not.
+        // `totalBoostPower` apart: the balance still counts it, the round history does not.
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
         vm().prank(owner1);
         childToken.approve(address(stake), 1000e18);
@@ -2861,9 +2861,9 @@ contract StakeTest {
             require(eventData.totalBoostShares == 215e18, "event global boost");
             (, , , , uint256 balanceBoostTotal, , ,) = stake.totalStake(address(childToken));
             require(eventData.totalBoostShares == balanceBoostTotal, "the event balance total matches totalStake");
-            require(eventData.totalValidBoostShares == 115e18, "event global valid boost");
+            require(eventData.totalBoostPower == 115e18, "event global valid boost");
             require(
-                eventData.totalValidBoostShares == stake.totalValidBoostShares(address(childToken), 1),
+                eventData.totalBoostPower == stake.totalBoostPower(address(childToken), 1),
                 "event total matches the community ledger"
             );
             require(eventData.totalGovPower == _totalGovPower(address(childToken)), "event total governance power");
@@ -2917,20 +2917,20 @@ contract StakeTest {
                 uint256 govPowerRemoved,
                 uint256 liquidityShares,
                 uint256 boostShares,
-                uint256 totalValidBoostShares,
+                uint256 totalBoostPower,
                 uint256 totalGovPower
             ) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256, uint256, uint256));
             require(promisedWaitingPhases == 10, "event promised phases");
             require(liquidityShares == shares, "event member shares");
             require(govPowerRemoved == liquidityShares * 10, "event removed governance power");
             require(boostShares == 0, "event member boost");
-            require(totalValidBoostShares == 100e18, "event global valid boost");
+            require(totalBoostPower == 100e18, "event global valid boost");
             require(
-                totalValidBoostShares == stake.totalValidBoostShares(address(childToken), 1),
+                totalBoostPower == stake.totalBoostPower(address(childToken), 1),
                 "event total matches the community ledger"
             );
             require(totalGovPower == _totalGovPower(address(childToken)), "event total governance power");
-            require(totalGovPower != totalValidBoostShares, "vote and boost totals stay apart");
+            require(totalGovPower != totalBoostPower, "vote and boost totals stay apart");
             found = true;
         }
         require(found, "missing Unstaked");

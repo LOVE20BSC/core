@@ -23,7 +23,7 @@ contract StakeAudit20261117 is StakeProtocolFeeTest {
             uint256 round = 102 + i * 101;
             phase.setPhase(round);
             uint256 dust = uint256(1) << i;
-            uint256 oldBoost = stake.validBoostShares(address(child), round, aliceId);
+            uint256 oldBoost = stake.boostPower(address(child), round, aliceId);
             assertGt(dust, oldBoost, "the dust receipt satisfies the reset predicate");
             assertEq(memberNFT.ownerOf(aliceId), alice, "attacker does not own the victim's NFT");
             vm.prank(bob);

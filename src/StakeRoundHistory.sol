@@ -10,13 +10,13 @@ struct StakeRoundHistoryState {
     // tokenAddress => cumulative governance power removed, by round
     mapping(address => RoundHistoryUint256.History) totalGovPowerRemovedHistory;
     // tokenAddress => cumulative active boost shares added, by round
-    mapping(address => RoundHistoryUint256.History) totalValidBoostSharesAddedHistory;
+    mapping(address => RoundHistoryUint256.History) totalBoostPowerAddedHistory;
     // tokenAddress => cumulative active boost shares removed, by round
-    mapping(address => RoundHistoryUint256.History) totalValidBoostSharesRemovedHistory;
+    mapping(address => RoundHistoryUint256.History) totalBoostPowerRemovedHistory;
     // tokenAddress => memberId => governance power history
     mapping(address => mapping(uint256 => RoundHistoryUint256.History)) govPowerByMemberId;
     // tokenAddress => memberId => active boost share history
-    mapping(address => mapping(uint256 => RoundHistoryUint256.History)) validBoostSharesByMemberId;
+    mapping(address => mapping(uint256 => RoundHistoryUint256.History)) boostPowerByMemberId;
 }
 
 library StakeRoundHistory {
@@ -40,8 +40,8 @@ library StakeRoundHistory {
         uint256 memberId,
         uint256 boostSharesAdded
     ) internal {
-        self.validBoostSharesByMemberId[tokenAddress][memberId].increase(round, boostSharesAdded);
-        self.totalValidBoostSharesAddedHistory[tokenAddress].increase(round, boostSharesAdded);
+        self.boostPowerByMemberId[tokenAddress][memberId].increase(round, boostSharesAdded);
+        self.totalBoostPowerAddedHistory[tokenAddress].increase(round, boostSharesAdded);
     }
 
     function recordUnlock(
@@ -54,8 +54,8 @@ library StakeRoundHistory {
     ) internal {
         removeGovPower(self, tokenAddress, round, memberId, govPowerRemoved);
         if (boostSharesRemoved > 0) {
-            self.validBoostSharesByMemberId[tokenAddress][memberId].decrease(round, boostSharesRemoved);
-            self.totalValidBoostSharesRemovedHistory[tokenAddress].increase(round, boostSharesRemoved);
+            self.boostPowerByMemberId[tokenAddress][memberId].decrease(round, boostSharesRemoved);
+            self.totalBoostPowerRemovedHistory[tokenAddress].increase(round, boostSharesRemoved);
         }
     }
 
@@ -76,8 +76,8 @@ library StakeRoundHistory {
             addGovPower(self, tokenAddress, round, targetMemberId, targetGovPowerAdded);
         }
         if (boostSharesMerged > 0) {
-            self.validBoostSharesByMemberId[tokenAddress][sourceMemberId].decrease(round, boostSharesMerged);
-            self.validBoostSharesByMemberId[tokenAddress][targetMemberId].increase(round, boostSharesMerged);
+            self.boostPowerByMemberId[tokenAddress][sourceMemberId].decrease(round, boostSharesMerged);
+            self.boostPowerByMemberId[tokenAddress][targetMemberId].increase(round, boostSharesMerged);
         }
     }
 
@@ -114,38 +114,38 @@ library StakeRoundHistory {
         return self.totalGovPowerRemovedHistory[tokenAddress].value(round);
     }
 
-    function validBoostShares(
+    function boostPower(
         StakeRoundHistoryState storage self,
         address tokenAddress,
         uint256 round,
         uint256 memberId
     ) internal view returns (uint256) {
-        return self.validBoostSharesByMemberId[tokenAddress][memberId].value(round);
+        return self.boostPowerByMemberId[tokenAddress][memberId].value(round);
     }
 
-    function totalValidBoostShares(
+    function totalBoostPower(
         StakeRoundHistoryState storage self,
         address tokenAddress,
         uint256 round
     ) internal view returns (uint256) {
-        return totalValidBoostSharesAdded(self, tokenAddress, round)
-            - totalValidBoostSharesRemoved(self, tokenAddress, round);
+        return totalBoostPowerAdded(self, tokenAddress, round)
+            - totalBoostPowerRemoved(self, tokenAddress, round);
     }
 
-    function totalValidBoostSharesAdded(
+    function totalBoostPowerAdded(
         StakeRoundHistoryState storage self,
         address tokenAddress,
         uint256 round
     ) internal view returns (uint256) {
-        return self.totalValidBoostSharesAddedHistory[tokenAddress].value(round);
+        return self.totalBoostPowerAddedHistory[tokenAddress].value(round);
     }
 
-    function totalValidBoostSharesRemoved(
+    function totalBoostPowerRemoved(
         StakeRoundHistoryState storage self,
         address tokenAddress,
         uint256 round
     ) internal view returns (uint256) {
-        return self.totalValidBoostSharesRemovedHistory[tokenAddress].value(round);
+        return self.totalBoostPowerRemovedHistory[tokenAddress].value(round);
     }
 
     function removeGovPower(

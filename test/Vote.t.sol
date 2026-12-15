@@ -105,7 +105,7 @@ contract MockStake {
         return _defaultTotalGovPower[tokenAddress];
     }
 
-    function validBoostShares(address tokenAddress, uint256 round, uint256 memberId)
+    function boostPower(address tokenAddress, uint256 round, uint256 memberId)
         external
         view
         returns (uint256)
@@ -1287,7 +1287,7 @@ contract VoteTest {
         _voteWithoutData(TOKEN, memberId, ids, _filled(2, 10));
 
         require(executor.votedCalls() == 1, "the callback proposal fired once");
-        require(stake.validBoostShares(TOKEN, 1, memberId) == 80, "the boost was raised during the batch");
+        require(stake.boostPower(TOKEN, 1, memberId) == 80, "the boost was raised during the batch");
         require(vote.voterBoost(TOKEN, 1, memberId) == 80, "the second read saw 80");
         require(vote.totalVoterBoost(TOKEN, 1) == 80, "total follows the member snapshot");
     }

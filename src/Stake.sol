@@ -82,7 +82,7 @@ struct BoostStakedPayload {
     uint256 govPower;
     uint256 boostShares;
     uint256 totalBoostShares;
-    uint256 totalValidBoostShares;
+    uint256 totalBoostPower;
     uint256 totalGovPower;
 }
 
@@ -333,7 +333,7 @@ contract Stake is IStake {
         member.unlockRequestPhase = round;
         _roundHistory.recordUnlock(tokenAddress, round, memberId, govPowerRemoved, boostShares);
 
-        uint256 validBoostSharesTotal = _roundHistory.totalValidBoostShares(tokenAddress, round);
+        uint256 boostPowerTotal = _roundHistory.totalBoostPower(tokenAddress, round);
         uint256 totalGovPowerAfter = _roundHistory.totalGovPower(tokenAddress, round);
 
         emit Unstaked({
@@ -344,7 +344,7 @@ contract Stake is IStake {
             govPowerRemoved: govPowerRemoved,
             liquidityShares: member.liquidityShares,
             boostShares: member.boostShares,
-            totalValidBoostShares: validBoostSharesTotal,
+            totalBoostPower: boostPowerTotal,
             totalGovPower: totalGovPowerAfter
         });
     }
@@ -583,28 +583,28 @@ contract Stake is IStake {
         return _currentRound() > member.unlockRequestPhase + member.promisedWaitingPhases;
     }
 
-    function validBoostShares(address tokenAddress, uint256 round, uint256 memberId)
+    function boostPower(address tokenAddress, uint256 round, uint256 memberId)
         external
         view
         returns (uint256)
     {
         _checkRoundStarted(round);
-        return _roundHistory.validBoostShares(tokenAddress, round, memberId);
+        return _roundHistory.boostPower(tokenAddress, round, memberId);
     }
 
-    function totalValidBoostShares(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalBoostPower(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _roundHistory.totalValidBoostShares(tokenAddress, round);
+        return _roundHistory.totalBoostPower(tokenAddress, round);
     }
 
-    function totalValidBoostSharesAdded(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalBoostPowerAdded(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _roundHistory.totalValidBoostSharesAdded(tokenAddress, round);
+        return _roundHistory.totalBoostPowerAdded(tokenAddress, round);
     }
 
-    function totalValidBoostSharesRemoved(address tokenAddress, uint256 round) external view returns (uint256) {
+    function totalBoostPowerRemoved(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
-        return _roundHistory.totalValidBoostSharesRemoved(tokenAddress, round);
+        return _roundHistory.totalBoostPowerRemoved(tokenAddress, round);
     }
 
     function _currentRound() private view returns (uint256) {
@@ -874,7 +874,7 @@ contract Stake is IStake {
         payload.govPower = _govPowerOf(member);
         payload.boostShares = member.boostShares;
         payload.totalBoostShares = totals.totalBoostShares;
-        payload.totalValidBoostShares = _roundHistory.totalValidBoostShares(tokenAddress, write.round);
+        payload.totalBoostPower = _roundHistory.totalBoostPower(tokenAddress, write.round);
         payload.totalGovPower = _roundHistory.totalGovPower(tokenAddress, write.round);
     }
 
@@ -893,7 +893,7 @@ contract Stake is IStake {
             govPower: payload.govPower,
             boostShares: payload.boostShares,
             totalBoostShares: payload.totalBoostShares,
-            totalValidBoostShares: payload.totalValidBoostShares,
+            totalBoostPower: payload.totalBoostPower,
             totalGovPower: payload.totalGovPower
         });
     }
