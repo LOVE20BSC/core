@@ -40,10 +40,8 @@ contract DeployCore is CheckSnapshot {
     uint256 internal constant MAX_TOKEN_SYMBOL_LENGTH = 32;
     uint256 internal constant TEST_PREFIX_BYTES = 4;
     // Copies of the AirdropDistributor compile-time constants: the genesis share denominator must
-    // stay comparable to LAUNCH_AMOUNT (see _validateConfig) and the claim delay must stay inside
-    // the contract's own bound. _validateDeployment asserts both copies are equal afterwards.
+    // stay comparable to LAUNCH_AMOUNT (see _validateConfig).
     uint256 internal constant TOTAL_SHARE = 1e18;
-    uint256 internal constant MAX_CLAIM_DELAY_ROUNDS = 1000;
     struct DeploymentAddresses {
         address token;
         address airdropDistributor;
@@ -59,7 +57,7 @@ contract DeployCore is CheckSnapshot {
     struct CoreConfig {
         uint256 chainId;
         bytes32 genesisMerkleRoot;
-        uint256 genesisClaimDelayRounds;
+        uint256 genesisClaimableFromRound;
         string genesisSnapshotUri;
         string tokenName;
         string tokenSymbol;
@@ -106,7 +104,7 @@ contract DeployCore is CheckSnapshot {
     function _loadConfig() internal view returns (CoreConfig memory config) {
         config.chainId = vm.envUint("CHAIN_ID");
         config.genesisMerkleRoot = vm.envBytes32("GENESIS_AIRDROP_MERKLE_ROOT");
-        config.genesisClaimDelayRounds = vm.envUint("GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS");
+        config.genesisClaimableFromRound = vm.envUint("GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND");
         config.genesisSnapshotUri = vm.envString("GENESIS_AIRDROP_SNAPSHOT_URI");
         config.tokenName = vm.envString("TOKEN_NAME");
         config.tokenSymbol = vm.envString("TOKEN_SYMBOL");
@@ -159,10 +157,7 @@ contract DeployCore is CheckSnapshot {
         require(config.phaseSyncObservationLimit != 0, "Phase observation limit must be nonzero");
 
         require(config.genesisMerkleRoot != bytes32(0), "Genesis merkle root must be nonzero");
-        require(
-            config.genesisClaimDelayRounds <= MAX_CLAIM_DELAY_ROUNDS,
-            "Genesis claim delay rounds exceed MAX_CLAIM_DELAY_ROUNDS"
-        );
+        require(config.genesisClaimableFromRound != 0, "Genesis claimable round must be nonzero");
         require(
             bytes(config.genesisSnapshotUri).length > 0 && bytes(config.genesisSnapshotUri).length <= 256,
             "Genesis snapshot URI must be 1..256 bytes"
@@ -348,25 +343,22 @@ contract DeployCore is CheckSnapshot {
     ///      construction time, so it is deployed before the Launch that creates that token: both
     ///      addresses come from the prediction and are reconciled here.
     ///
-    ///      The constructor records `clamp(currentPhase()) + delay`, and it may observe a
-    ///      different phase than the reads around this call: every deployment is its own
-    ///      transaction, so a phase boundary can fall inside the broadcast window. Bracket the
-    ///      phase instead of sampling it once — rounds only increase, so the constructor's round
-    ///      lies in `[phaseBefore, phaseAfter]`, and that interval is a single round for any
-    ///      deployment that does not straddle a boundary.
+    ///      The configured start round must be at least the current round at construction.
     function _deployAirdropDistributor(
         CoreConfig memory config,
         address phaseAddress,
         PredictedAddresses memory predicted
     ) private returns (address airdropDistributor) {
-        uint256 phaseBefore = IPhase(phaseAddress).currentPhase();
+        uint256 currentRound = IPhase(phaseAddress).currentPhase();
+        uint256 minimumRound = currentRound == 0 ? 1 : currentRound;
+        require(config.genesisClaimableFromRound >= minimumRound, "Genesis claimable round is too early");
         airdropDistributor = address(
             new AirdropDistributor(
                 predicted.launch,
                 phaseAddress,
                 predicted.genesisToken,
                 config.genesisMerkleRoot,
-                config.genesisClaimDelayRounds,
+                config.genesisClaimableFromRound,
                 config.genesisSnapshotUri
             )
         );
@@ -374,15 +366,9 @@ contract DeployCore is CheckSnapshot {
             airdropDistributor == predicted.airdropDistributor,
             "AirdropDistributor address differs from the prediction"
         );
-        uint256 phaseAfter = IPhase(phaseAddress).currentPhase();
         uint256 claimableFromRound =
             IAirdropDistributor(airdropDistributor).airdropInfo(predicted.genesisToken).claimableFromRound;
-        require(
-            claimableFromRound >= (phaseBefore == 0 ? 1 : phaseBefore) + config.genesisClaimDelayRounds
-                && claimableFromRound
-                    <= (phaseAfter == 0 ? 1 : phaseAfter) + config.genesisClaimDelayRounds,
-            "AirdropDistributor genesis claim round mismatch"
-        );
+        require(claimableFromRound == config.genesisClaimableFromRound, "AirdropDistributor genesis claim round mismatch");
     }
 
     function _predictAddresses() private view returns (PredictedAddresses memory predicted) {
@@ -590,10 +576,6 @@ contract DeployCore is CheckSnapshot {
         require(airdropDistributor.PHASE_ADDRESS() == addrs.phase, "AirdropDistributor phase mismatch");
         require(airdropDistributor.TOTAL_SHARE() == TOTAL_SHARE, "AirdropDistributor total share mismatch");
         require(
-            airdropDistributor.MAX_CLAIM_DELAY_ROUNDS() == MAX_CLAIM_DELAY_ROUNDS,
-            "AirdropDistributor max claim delay mismatch"
-        );
-        require(
             airdropDistributor.airdropInfo(addrs.token).merkleRoot == config.genesisMerkleRoot,
             "AirdropDistributor genesis merkle root mismatch"
         );
@@ -603,18 +585,8 @@ contract DeployCore is CheckSnapshot {
             "AirdropDistributor genesis snapshot URI mismatch"
         );
 
-        // The genesis claim round was frozen at deployment and the current round may have moved
-        // since; the exact bracket is asserted in `_deployAirdropDistributor`, where both ends are
-        // read around the deployment. Here only the time-invariant bounds are checked: the recorded
-        // base round is at least the clamp floor and no later than the round reached by now.
-        uint256 currentRound = IPhase(addrs.phase).currentPhase();
         uint256 claimableFromRound = airdropDistributor.airdropInfo(addrs.token).claimableFromRound;
-        require(
-            claimableFromRound >= 1 + config.genesisClaimDelayRounds
-                && claimableFromRound
-                    <= (currentRound == 0 ? 1 : currentRound) + config.genesisClaimDelayRounds,
-            "AirdropDistributor genesis claim round mismatch"
-        );
+        require(claimableFromRound == config.genesisClaimableFromRound, "AirdropDistributor genesis claim round mismatch");
     }
 
     function _logDeploymentSummary(DeploymentAddresses memory addrs) private pure {

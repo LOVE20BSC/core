@@ -35,7 +35,7 @@ done
 
 # Parameters come from files only: clear every key the files define, so a value exported by the
 # caller cannot override a file value.
-params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
+params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
 params_unset_all "$NETWORK_DIR/network.params" "$NETWORK_DIR/addresses.uniswapv2.params" \
     "$NETWORK_DIR/core.params" "$NETWORK_DIR/addresses.core.params"
 
@@ -413,8 +413,6 @@ verify_value "PHASE_ADDRESS" "$PHASE_ADDRESS" "$ACTUAL_AIRDROP_PHASE" || ((FAILE
 ACTUAL_TOTAL_SHARE=$(cast call "$AIRDROP_DISTRIBUTOR_ADDRESS" "TOTAL_SHARE()(uint256)" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
 verify_value "TOTAL_SHARE" "1000000000000000000" "$ACTUAL_TOTAL_SHARE" || ((FAILED+=1))
 
-ACTUAL_MAX_CLAIM_DELAY=$(cast call "$AIRDROP_DISTRIBUTOR_ADDRESS" "MAX_CLAIM_DELAY_ROUNDS()(uint256)" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
-verify_value "MAX_CLAIM_DELAY_ROUNDS" "1000" "$ACTUAL_MAX_CLAIM_DELAY" || ((FAILED+=1))
 
 # One tuple read covers every per-token field. `cast call --json` is required here: without it cast
 # prints the already-decoded human string `(0x…, 0x…, 2, …)`, which `cast abi-decode` then rejects
@@ -451,36 +449,10 @@ verify_value "genesis claimed share" "0" "$ACTUAL_CLAIMED_SHARE" || ((FAILED+=1)
 
 verify_value "genesis remaining share" "1000000000000000000" "$ACTUAL_REMAINING_SHARE" || ((FAILED+=1))
 
-# AirdropDistributor records `max(round at its deployment block, 1) + delay` at construction time and
-# never updates it, so the expected value must NOT be recomputed from the current round: once Phase
-# advances past the deployment round this script would compare a stored past value against a moving
-# expectation and report a false failure on every re-run. The exact equality is asserted at deploy
-# time by `DeployCore._validateDeployment`, which reads the round in the same block. Here the check is
-# time-invariant: the base round was a real past-or-current round and never below the clamp floor.
+# AirdropDistributor stores the explicitly configured start round. Verify the deployment matches
+# its configuration and that the start round is a valid nonzero round.
 ACTUAL_CLAIMABLE_FROM=$(airdrop_field 2)
-ACTUAL_CLAIMABLE_FROM=$(normalize_output "$ACTUAL_CLAIMABLE_FROM")
-ACTUAL_CURRENT_PHASE=$(cast call "$PHASE_ADDRESS" "currentPhase()(uint256)" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
-ACTUAL_CURRENT_PHASE=$(normalize_output "$ACTUAL_CURRENT_PHASE")
-# 18 digits is below the signed 64-bit limit, so the arithmetic below cannot wrap; a longer value or
-# a failed read is reported instead of producing a bogus expected round.
-if [[ ! "$ACTUAL_CLAIMABLE_FROM" =~ ^[0-9]{1,18}$ ]] || [[ ! "$ACTUAL_CURRENT_PHASE" =~ ^[0-9]{1,18}$ ]]; then
-    echo -e "  ${RED}✗${NC} Failed to read genesis claimable round / currentPhase (${ACTUAL_CLAIMABLE_FROM} / ${ACTUAL_CURRENT_PHASE})"
-    ((FAILED+=1))
-else
-    # While Phase has not started, the clamp makes the stored value exactly `1 + delay`.
-    current_base_round=$ACTUAL_CURRENT_PHASE
-    if [ "$current_base_round" -eq 0 ]; then
-        current_base_round=1
-    fi
-    min_claimable_from=$((1 + GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS))
-    max_claimable_from=$((current_base_round + GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS))
-    if [ "$ACTUAL_CLAIMABLE_FROM" -lt "$min_claimable_from" ] || [ "$ACTUAL_CLAIMABLE_FROM" -gt "$max_claimable_from" ]; then
-        echo -e "  ${RED}✗${NC} genesis claimable round out of range: expected ${min_claimable_from}..${max_claimable_from}, got ${ACTUAL_CLAIMABLE_FROM}"
-        ((FAILED+=1))
-    else
-        echo -e "  ${GREEN}✓${NC} genesis claimable round: ${ACTUAL_CLAIMABLE_FROM} (within ${min_claimable_from}..${max_claimable_from})"
-    fi
-fi
+verify_value "genesis claimable round" "$GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND" "$ACTUAL_CLAIMABLE_FROM" || ((FAILED+=1))
 
 # ========================================
 # Boundary value checks (safety).
@@ -579,7 +551,7 @@ for pair in \
     "BOOST_STAKE_MULTIPLIER:$ACTUAL_BOOST_MULTIPLIER" \
     "SWAP_FEE_FOR_LP_RATIO:$ACTUAL_SWAP_FEE_FOR_LP" \
     "FEE_SETTLEMENT_RATIO:$ACTUAL_FEE_RATIO" \
-    "GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS:$GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS"; do
+    "GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND:$GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND"; do
     verify_positive "${pair%%:*}" "${pair#*:}" || ((FAILED+=1))
 done
 

@@ -16,13 +16,13 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     bytes32 internal constant GENESIS_ROOT = keccak256("genesis root");
 
     function setUp() public {
-        _deploySystem(GENESIS_ROOT, 0);
+        _deploySystem(GENESIS_ROOT, 1);
     }
 
     // ============ 9. 回调鉴权 ============
 
     function testOnTokenLaunchedRejectsNonLaunchCaller() external {
-        bytes memory data = _distributorData(keccak256("x"), 0);
+        bytes memory data = _distributorData(keccak256("x"), 1);
         _assertRevertSelector(
             ALICE,
             abi.encodeCall(ILaunchDistributor.onTokenLaunched, (address(0x1234), address(firstToken), 1, data)),
@@ -88,34 +88,46 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
             address(launch),
             abi.encodeCall(
                 ILaunchDistributor.onTokenLaunched,
-                (address(0x1234), address(firstToken), 1, _distributorData(bytes32(0), 0))
+                (address(0x1234), address(firstToken), 1, _distributorData(bytes32(0), 1))
             ),
             abi.encodeWithSelector(IAirdropDistributorErrors.ZeroMerkleRoot.selector)
         );
     }
 
-    // ============ 13. claimDelayRounds 上界 ============
+    // ============ 13. 起始轮次校验 ============
 
-    function testOnTokenLaunchedAcceptsMaximumClaimDelayRounds() external {
+    function testOnTokenLaunchedAcceptsCurrentStartRound() external {
         _rollToPhase(2);
         address tokenAddress = address(0x1234);
-        bytes memory data = _distributorData(keccak256("max delay"), 1000);
+        bytes memory data = _distributorData(keccak256("current round"), 2);
 
         vm.prank(address(launch));
         distributor.onTokenLaunched(tokenAddress, address(firstToken), 1, data);
 
-        require(distributor.airdropInfo(tokenAddress).claimableFromRound == 1002, "base 2 + 1000");
-        require(distributor.airdropInfo(tokenAddress).merkleRoot == keccak256("max delay"), "configured");
+        require(distributor.airdropInfo(tokenAddress).claimableFromRound == 2, "current round");
+        require(distributor.airdropInfo(tokenAddress).merkleRoot == keccak256("current round"), "configured");
     }
 
-    function testOnTokenLaunchedRejectsClaimDelayRoundsAboveMaximum() external {
+    function testOnTokenLaunchedRejectsStartRoundBeforeCurrentRound() external {
+        _rollToPhase(2);
         _expectRevert(
             address(launch),
             abi.encodeCall(
                 ILaunchDistributor.onTokenLaunched,
-                (address(0x1234), address(firstToken), 1, _distributorData(keccak256("too long"), 1001))
+                (address(0x1234), address(firstToken), 1, _distributorData(keccak256("too early"), 1))
             ),
-            abi.encodeWithSelector(IAirdropDistributorErrors.ClaimDelayRoundsExceeded.selector, 1001, 1000)
+            abi.encodeWithSelector(IAirdropDistributorErrors.ClaimableFromRoundTooEarly.selector, 1, 2)
+        );
+    }
+
+    function testOnTokenLaunchedRejectsZeroStartRoundBeforeGenesis() external {
+        _expectRevert(
+            address(launch),
+            abi.encodeCall(
+                ILaunchDistributor.onTokenLaunched,
+                (address(0x1234), address(firstToken), 1, _distributorData(keccak256("zero"), 0))
+            ),
+            abi.encodeWithSelector(IAirdropDistributorErrors.ClaimableFromRoundTooEarly.selector, 0, 1)
         );
     }
 
@@ -127,7 +139,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
             address(launch),
             abi.encodeCall(
                 ILaunchDistributor.onTokenLaunched,
-                (address(firstToken), address(ROOT_TOKEN), 1, _distributorData(keccak256("dup"), 0))
+                (address(firstToken), address(ROOT_TOKEN), 1, _distributorData(keccak256("dup"), 1))
             ),
             abi.encodeWithSelector(IAirdropDistributorErrors.TokenAlreadyConfigured.selector, address(firstToken))
         );
@@ -135,13 +147,13 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
 
     function testReconfiguringAConfiguredSubTokenReverts() external {
         bytes32 root = keccak256("sub root");
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
 
         _expectRevert(
             address(launch),
             abi.encodeCall(
                 ILaunchDistributor.onTokenLaunched,
-                (subToken, address(firstToken), aliceMemberId, _distributorData(keccak256("dup"), 0))
+                (subToken, address(firstToken), aliceMemberId, _distributorData(keccak256("dup"), 1))
             ),
             abi.encodeWithSelector(IAirdropDistributorErrors.TokenAlreadyConfigured.selector, subToken)
         );
@@ -196,7 +208,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     function testClaimBeforeClaimableRoundReverts() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 2));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 3));
         require(distributor.airdropInfo(subToken).claimableFromRound == 3, "round 3");
 
         _expectRevert(
@@ -229,7 +241,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         bytes32[] memory proof = _merkleProof(leaves, 0);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         _claimAs(ALICE, subToken, ALICE_SHARE, proof);
 
@@ -244,7 +256,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         bytes32[] memory proof = _merkleProof(leaves, 0);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         (bool ok, bytes memory data) =
             _callAs(ALICE, abi.encodeCall(IAirdropDistributor.claim, (subToken, ALICE_SHARE, proof)));
@@ -263,7 +275,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     function testClaimAboveRemainingShareReverts() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         // 先让 CAROL 领走 60%，剩余 40%；此时 ALICE 的 100% 份额必超剩余
         _claimAs(CAROL, subToken, CAROL_SHARE, _merkleProof(leaves, 2));
@@ -281,7 +293,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         // 超剩余 + 错误 proof：先命中 ShareExceedsRemaining
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         _claimAs(CAROL, subToken, CAROL_SHARE, _merkleProof(leaves, 2));
 
         _assertRevertSelector(
@@ -294,7 +306,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     function testClaimExactlyRemainingShareSucceeds() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         _claimAs(CAROL, subToken, CAROL_SHARE, _merkleProof(leaves, 2));
         uint256 remaining = distributor.airdropInfo(subToken).totalRemainingShare;
@@ -304,7 +316,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         bytes32[] memory single = new bytes32[](1);
         single[0] = _leaf(ALICE, TOTAL_SHARE);
         address exactToken =
-            _launchSubToken(ALICE, aliceMemberId, "EXT", _distributorData(_merkleRoot(single), 0));
+            _launchSubToken(ALICE, aliceMemberId, "EXT", _distributorData(_merkleRoot(single), 1));
 
         uint256 pool = LOVE20Token(exactToken).balanceOf(address(distributor));
         _claimAs(ALICE, exactToken, TOTAL_SHARE, _merkleProof(single, 0));
@@ -318,7 +330,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     function testClaimWithWrongProofReverts() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         // 用 BOB 的 proof 领取 ALICE 的份额
         _assertRevertSelector(
@@ -331,7 +343,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     function testClaimWithEmptyProofReverts() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         _assertRevertSelector(
             ALICE,
@@ -346,7 +358,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         // 树中只有非零份额叶子：claim(share = 0) 的叶子不在树里，归入 InvalidProof
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         _assertRevertSelector(
             ALICE,
@@ -359,7 +371,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         // share == 0 不触发 ShareExceedsRemaining（0 不 > remaining），落到 merkle 校验
         _assertRevertSelector(
@@ -375,7 +387,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         // 先耗尽大部分份额，使 remaining 很小；share == 0 仍然不命中上界错误
         _claimAs(CAROL, subToken, CAROL_SHARE, _merkleProof(leaves, 2));
 
@@ -396,7 +408,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         leaves[0] = _leaf(ALICE, 0);
         leaves[1] = _leaf(BOB, 5e17);
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         // 契约要求的回滚数据必须逐字节匹配：InvalidProof()
         _expectRevert(
@@ -421,19 +433,19 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         require(LOVE20Token(subToken).balanceOf(BOB) == 50 ether, "bob paid his share");
     }
 
-    // ============ 21. 延迟轮次语义 ============
+    // ============ 21. 起始轮次语义 ============
 
-    function testDelayZeroClaimableAtSameRoundAndDelayOneAtNext() external {
+    function testCurrentAndNextStartRoundsOpenIndependently() external {
         _rollToPhase(3);
 
         bytes32[] memory leaves = _threeLeaves();
         address sameRound =
-            _launchSubToken(ALICE, aliceMemberId, "SAM", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SAM", _distributorData(_merkleRoot(leaves), 3));
         address nextRound =
-            _launchSubToken(BOB, bobMemberId, "NXT", _distributorData(_merkleRoot(leaves), 1));
+            _launchSubToken(BOB, bobMemberId, "NXT", _distributorData(_merkleRoot(leaves), 4));
 
-        require(distributor.airdropInfo(sameRound).claimableFromRound == 3, "delay 0 same round");
-        require(distributor.airdropInfo(nextRound).claimableFromRound == 4, "delay 1 next round");
+        require(distributor.airdropInfo(sameRound).claimableFromRound == 3, "same round");
+        require(distributor.airdropInfo(nextRound).claimableFromRound == 4, "next round");
 
         _claimAs(ALICE, sameRound, ALICE_SHARE, _merkleProof(leaves, 0));
         _assertRevertSelector(
@@ -447,14 +459,14 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         require(distributor.isClaimed(nextRound, ALICE), "next round claim");
     }
 
-    // ============ 22. 创世前夹取 ============
+    // ============ 22. 创世前配置 ============
 
-    function testPreGenesisClampPreventsClamingBeforeOrigin() external {
+    function testFirstRoundStartPreventsClaimingBeforeOrigin() external {
         require(phase.currentPhase() == 0, "pre-genesis");
 
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
-        require(distributor.airdropInfo(subToken).claimableFromRound == 1, "clamped to 1");
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
+        require(distributor.airdropInfo(subToken).claimableFromRound == 1, "starts at 1");
 
         _expectRevert(
             ALICE,
@@ -477,11 +489,10 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         require(distributor.isClaimed(subToken, ALICE), "claimable at origin");
     }
 
-    function testGenesisDelayBaseRoundIsOneNotZero() external {
-        // 重新部署一套，创世延迟为 7；创世前必须得 8（1+7），而不是 7（0+7）
+    function testGenesisStartRoundIsExplicit() external {
         _deploySystem(GENESIS_ROOT, 7);
         require(phase.currentPhase() == 0, "pre-genesis");
-        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 8, "1 + 7");
+        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 7, "configured round");
     }
 
     // ============ claimableAmount 只读契约 ============
@@ -497,7 +508,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         bytes32[] memory proof = _merkleProof(leaves, 0);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         uint256 fromAlice = distributor.claimableAmount(subToken, ALICE, ALICE_SHARE, proof);
         uint256 fromCarol = distributor.claimableAmount(subToken, ALICE, ALICE_SHARE, proof);
@@ -595,7 +606,7 @@ contract AirdropDistributorEdgeCasesTest is LaunchDeployFixture {
     }
 
     function _launchSub(address launcher, uint256 memberId, string memory symbol) private returns (address) {
-        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 0));
+        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 1));
     }
 
     function _uriOfLength(uint256 length) private pure returns (string memory) {

@@ -134,6 +134,7 @@ contract DeployCoreTest is Test {
     // straddles a phase boundary.
     function testGenesisClaimRoundValidationSurvivesPhaseAdvance() public {
         DeployCore.CoreConfig memory config = _validConfig();
+        config.genesisClaimableFromRound = 2;
         config.dexConfig.pairFactory = address(new MockFactory());
         config.dexConfig.router = address(new MockRouter(rootParent, config.dexConfig.pairFactory));
 
@@ -153,10 +154,10 @@ contract DeployCoreTest is Test {
         deployer.validateConfigForTest(config);
     }
 
-    function testRejectsGenesisClaimDelayAboveMax() public {
+    function testRejectsZeroGenesisStartRound() public {
         DeployCore.CoreConfig memory config = _validConfig();
-        config.genesisClaimDelayRounds = 1001;
-        vm.expectRevert("Genesis claim delay rounds exceed MAX_CLAIM_DELAY_ROUNDS");
+        config.genesisClaimableFromRound = 0;
+        vm.expectRevert("Genesis claimable round must be nonzero");
         deployer.validateConfigForTest(config);
     }
 
@@ -451,7 +452,7 @@ contract DeployCoreTest is Test {
         return DeployCore.CoreConfig({
             chainId: block.chainid,
             genesisMerkleRoot: keccak256("genesis airdrop"),
-            genesisClaimDelayRounds: 1,
+            genesisClaimableFromRound: 1,
             genesisSnapshotUri: "https://love20bsc.github.io/core/script/network/anvil31337_dev/airdrop.json",
             tokenName: "Test LOVE20",
             tokenSymbol: "TestLOVE20",

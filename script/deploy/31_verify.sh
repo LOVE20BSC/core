@@ -37,7 +37,7 @@ fi
 
 # Parameters come from files only: clear every key the files define, so a value exported by the
 # caller cannot override a file value.
-params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
+params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
 params_unset_all "$NETWORK_DIR/network.params" "$VERIFIER_PARAMS" \
     "$NETWORK_DIR/addresses.uniswapv2.params" "$NETWORK_DIR/core.params" \
     "$NETWORK_DIR/addresses.core.params"
@@ -112,7 +112,7 @@ if ! TOKEN_ARGS=$(cast abi-encode "constructor(string,string,uint256,uint256,add
 fi
 if ! AIRDROP_ARGS=$(cast abi-encode "constructor(address,address,address,bytes32,uint256,string)" \
     "$LAUNCH_ADDRESS" "$PHASE_ADDRESS" "$LOVE20_TOKEN_ADDRESS" \
-    "$GENESIS_AIRDROP_MERKLE_ROOT" "$GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS" "$GENESIS_AIRDROP_SNAPSHOT_URI"); then
+    "$GENESIS_AIRDROP_MERKLE_ROOT" "$GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND" "$GENESIS_AIRDROP_SNAPSHOT_URI"); then
     echo "Error: Failed to encode AirdropDistributor constructor arguments"
     exit 1
 fi

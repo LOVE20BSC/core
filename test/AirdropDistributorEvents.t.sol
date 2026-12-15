@@ -20,7 +20,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
         keccak256("AirdropSnapshotUriUpdated(address,string,string)");
 
     function setUp() public {
-        _deploySystem(GENESIS_ROOT, 0);
+        _deploySystem(GENESIS_ROOT, 1);
     }
 
     // ============ 25. 首币配置也发 AirdropConfigured（构造函数内） ============
@@ -70,7 +70,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
     function testSubTokenConfigurationEmitsAirdropConfiguredWithExactFields() external {
         _rollToPhase(3);
         bytes32 merkleRoot = keccak256("sub root");
-        bytes memory data = _distributorData(merkleRoot, 2);
+        bytes memory data = _distributorData(merkleRoot, 5);
 
         vm.recordLogs();
         address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", data);
@@ -94,7 +94,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
 
     function testSubTokenConfigurationEmitsExactlyOneConfiguredEvent() external {
         vm.recordLogs();
-        _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(keccak256("sub"), 0));
+        _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(keccak256("sub"), 1));
 
         AirdropVm.Log[] memory logs = vm.getRecordedLogs();
         uint256 configuredCount;
@@ -114,7 +114,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
         bytes32[] memory leaves = _threeLeaves();
         bytes32[] memory proof = _merkleProof(leaves, 1);
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         uint256 pool = LOVE20Token(subToken).balanceOf(address(distributor));
         uint256 expectedAmount = pool * BOB_SHARE / TOTAL_SHARE;
@@ -151,7 +151,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         // 第一次领取：remainingShare 应为 1e18 - 1e17
         vm.recordLogs();
@@ -172,7 +172,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         vm.recordLogs();
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
@@ -199,7 +199,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         vm.recordLogs();
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
@@ -227,7 +227,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
     // ============ 27. AirdropSnapshotUriUpdated 三字段（1 indexed + 2 string） ============
 
     function _launchSub(address launcher, uint256 memberId, string memory symbol) private returns (address) {
-        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 0));
+        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 1));
     }
 
     function testSnapshotUriUpdatedEventHasOneIndexedAndTwoStringFields() external {
@@ -340,7 +340,7 @@ contract AirdropDistributorEventsTest is LaunchDeployFixture {
     /// 重新部署一套系统，使构造函数的日志可被 vm.recordLogs 捕获。
     /// 返回新系统的首币地址；distributor/launch/phase 等成员变量同时被替换。
     function _redeployForEventCapture() private returns (address) {
-        _deploySystem(GENESIS_ROOT, 0);
+        _deploySystem(GENESIS_ROOT, 1);
         return launch.FIRST_TOKEN_ADDRESS();
     }
 

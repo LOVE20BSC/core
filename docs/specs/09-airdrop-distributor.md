@@ -6,9 +6,13 @@ Distributor 只验证领取者提交的证明，不在链上判断快照来源�
 
 ## 配置
 
-配置包括非零 Merkle root 和不超过 `MAX_CLAIM_DELAY_ROUNDS = 1000` 的延迟轮数。同一 Token 只能配置一次。首币配置在构造时完成；子币配置仅允许 Launch 回调，回调数据为 `abi.encode(merkleRoot, claimDelayRounds)`，且编码长度为 64 字节。
+配置包括非零 Merkle root 和绝对起始轮。同一 Token 只能配置一次。首币配置在构造时完成；子币配置仅允许 Launch 回调，回调数据为 `abi.encode(merkleRoot, claimableFromRound)`，且编码长度为 64 字节。
 
-配置时的基础轮次为 `max(1, Phase.currentPhase())`，开放轮次为基础轮次加延迟轮数。达到开放轮次的当轮即可领取。开放轮次配置后固定，不随 Phase 后续校准变更。
+起始轮必须大于等于配置时的当前轮。若 Phase 尚未开始且 `currentPhase() == 0`，最低起始轮为 1。达到起始轮的当轮即可领取。起始轮配置后固定，不随 Phase 后续校准变更。
+
+子币回调先检查调用方（`NotLaunchContract`），再检查数据长度（`InvalidDistributorDataLength`）。首币和子币配置依次拒绝重复配置（`TokenAlreadyConfigured`）、零根（`ZeroMerkleRoot`）和过早的起始轮（`ClaimableFromRoundTooEarly(claimableFromRound, minimumRound)`）。若交易执行时已超过指定轮次，配置失败。
+
+`claimableFromRound(tokenAddress)` 返回该 Token 已配置的起始轮，与 `airdropInfo(tokenAddress).claimableFromRound` 一致。未配置时返回 0。
 
 每个 Token 使用固定分母 `TOTAL_SHARE = 1e18`。快照发布方须保证所有叶子份额之和恰为该值，且每项份额为正。链上不遍历或校验完整叶子集合；总份额不足会留下无人能领取的余额，总份额超出则部分份额无法通过剩余额度检查。
 
@@ -51,4 +55,4 @@ Root 和份额账本没有管理员改写、暂停或资产取回入口。错误
 
 ## 验收
 
-覆盖首币/子币配置隔离、回调鉴权、延迟轮次边界、Merkle 资格、重复领取、动态余额比例、零份额与超剩余份额、转账失败原子性、URI 权限及 NFT 转移后的权限变化。
+覆盖首币/子币配置隔离、回调鉴权、起始轮下限与当前轮边界、Merkle 资格、重复领取、动态余额比例、零份额与超剩余份额、转账失败原子性、URI 权限及 NFT 转移后的权限变化。

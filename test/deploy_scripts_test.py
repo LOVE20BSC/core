@@ -42,8 +42,7 @@ def fake_tool(tool, args):
                 # otherwise the negative case would pass without the script noticing anything.
                 fields = list(data["airdrop_info"]["fields"])
                 if key == os.environ.get("BAD_CALL"):
-                    fields[1] = "0x" + "99" * 32
-                    fields[4] = "1"
+                    fields[2] = "3"
                 print(json.dumps([fields]))
             else:
                 print(value)
@@ -203,7 +202,7 @@ CONSTRUCTOR_SLOTS = {
     "LOVE20Token": ["TOKEN_NAME", "TOKEN_SYMBOL", "LAUNCH_AMOUNT", "MAX_SUPPLY",
                     "AIRDROP_DISTRIBUTOR_ADDRESS", "MINT_ADDRESS", "WETH_ADDRESS"],
     "AirdropDistributor": ["LAUNCH_ADDRESS", "PHASE_ADDRESS", "LOVE20_TOKEN_ADDRESS",
-                           "GENESIS_AIRDROP_MERKLE_ROOT", "GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS",
+                           "GENESIS_AIRDROP_MERKLE_ROOT", "GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND",
                            "GENESIS_AIRDROP_SNAPSHOT_URI"],
     "Launch": ["MINT_ADDRESS", "MEMBER_NFT_ADDRESS", "WETH_ADDRESS", "FACTORY_ADDRESS",
                "AIRDROP_DISTRIBUTOR_ADDRESS", "LAUNCH_COUNT_THRESHOLD_RATIO", "MAX_LAUNCH_COUNT",
@@ -388,7 +387,7 @@ def main():
                     "ROUTER_ADDRESS": "0x" + "ef" * 20, "TOKEN_NAME": "TestLOVE20@WETH", "TOKEN_SYMBOL": "TestLOVE20",
                     "LAUNCH_AMOUNT": "1000000000000000000000000000", "MAX_SUPPLY": "10000000000000000000000000000",
                     "GENESIS_AIRDROP_MERKLE_ROOT": "0x" + "3c" * 32,
-                    "GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS": "1",
+                    "GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND": "2",
                     "GENESIS_AIRDROP_SNAPSHOT_URI": "https://love20bsc.github.io/core/script/network/test/airdrop.json",
                     "MEMBER_BASE_DIVISOR": "100000000", "MEMBER_BYTES_THRESHOLD": "7",
                     "MEMBER_MULTIPLIER": "10", "MEMBER_MAX_NAME_LENGTH": "32", "PHASE_ORIGIN_BLOCKS": "1",
@@ -414,13 +413,10 @@ def main():
         getters("MEMBER_NFT", {key + "()(uint256)": "MEMBER_" + key for key in ("BASE_DIVISOR", "BYTES_THRESHOLD", "MULTIPLIER", "MAX_NAME_LENGTH")})
         getters("MEMBER_NFT", {"LOVE20_TOKEN_ADDRESS()(address)": "LOVE20_TOKEN_ADDRESS"})
         getters("PHASE", {key + "()(uint256)": "PHASE_" + key for key in ("ORIGIN_BLOCKS", "ORIGIN_PHASE_BLOCKS", "TARGET_SECONDS", "ADJUST_THRESHOLD", "SYNC_OBSERVATION_LIMIT")})
-        # 首币领取轮由部署脚本按「创世前夹取到 1，再加延迟」推导，21_check 用同一条规则复核：
-        # currentPhase()==0 → baseRound 1 + delay 1 == 2。
-        calls[env["PHASE_ADDRESS"].lower() + "/currentPhase()(uint256)"] = "0"
+        calls[env["PHASE_ADDRESS"].lower() + "/currentPhase()(uint256)"] = "6"
         getters("AIRDROP_DISTRIBUTOR", {"LAUNCH_ADDRESS()(address)": "LAUNCH_ADDRESS",
                 "PHASE_ADDRESS()(address)": "PHASE_ADDRESS",
-                "TOTAL_SHARE()(uint256)": "1000000000000000000",
-                "MAX_CLAIM_DELAY_ROUNDS()(uint256)": "1000"})
+                "TOTAL_SHARE()(uint256)": "1000000000000000000"})
         # 21_check 用一次 airdropInfo(address) tuple 覆盖全部按 token 的字段。
         # Field order must match AirdropInfo exactly; 21_check.sh indexes into this array by position.
         airdrop_info = {"fields": [env["LOVE20_TOKEN_ADDRESS"],
@@ -517,7 +513,7 @@ def main():
 
         core_params = network / "core.params"
         core_params_text = core_params.read_text()
-        for key in ("GENESIS_AIRDROP_MERKLE_ROOT", "GENESIS_AIRDROP_SNAPSHOT_URI"):
+        for key in ("GENESIS_AIRDROP_MERKLE_ROOT", "GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND", "GENESIS_AIRDROP_SNAPSHOT_URI"):
             for replacement in ("", key + "=\n"):
                 core_params.write_text(re.sub(r"^" + key + r"=.*\n", replacement, core_params_text, flags=re.MULTILINE))
                 for step in ("11_deploy.sh", "21_check.sh", "31_verify.sh"):
@@ -540,7 +536,6 @@ def main():
                 ("VOTE", "MINT_ADDRESS()(address)"),
                 ("AIRDROP_DISTRIBUTOR", "LAUNCH_ADDRESS()(address)"), ("AIRDROP_DISTRIBUTOR", "PHASE_ADDRESS()(address)"),
                 ("AIRDROP_DISTRIBUTOR", "TOTAL_SHARE()(uint256)"),
-                ("AIRDROP_DISTRIBUTOR", "MAX_CLAIM_DELAY_ROUNDS()(uint256)"),
                 ("AIRDROP_DISTRIBUTOR", "airdropInfo(address)((address,bytes32,uint256,uint256,uint256,uint256,uint256,string))")]:
             wrong_value = "0x" + "98" * 20 if signature.endswith("(address)") else "999"
             run("21_check.sh", False, ("test",), BAD_CALL=env[contract + "_ADDRESS"].lower() + "/" + signature, BAD_VALUE=wrong_value)

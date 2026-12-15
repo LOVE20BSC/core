@@ -36,7 +36,7 @@ for config in network.params addresses.uniswapv2.params core.params .account; do
     fi
 done
 
-params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
+params_require_values "$NETWORK_DIR/core.params" GENESIS_AIRDROP_MERKLE_ROOT GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND GENESIS_AIRDROP_SNAPSHOT_URI || exit 1
 
 # Parameters come from files only: clear every key the files define, so a value exported by the
 # caller cannot override a file value.

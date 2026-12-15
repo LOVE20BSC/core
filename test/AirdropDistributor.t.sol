@@ -17,7 +17,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
     bytes32 internal constant GENESIS_ROOT = keccak256("genesis root");
 
     function setUp() public {
-        _deploySystem(GENESIS_ROOT, 0);
+        _deploySystem(GENESIS_ROOT, 1);
     }
 
     // ============ 1. 构造函数与编译期常量 ============
@@ -26,7 +26,6 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         require(distributor.LAUNCH_ADDRESS() == address(launch), "launch address");
         require(distributor.PHASE_ADDRESS() == address(phase), "phase address");
         require(distributor.TOTAL_SHARE() == 1e18, "total share");
-        require(distributor.MAX_CLAIM_DELAY_ROUNDS() == 1000, "max claim delay rounds");
     }
 
     function testConstructorShipsWithoutReentrancyGuardSemantics() external view {
@@ -44,17 +43,16 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         require(distributor.airdropInfo(address(firstToken)).totalClaimedShare == 0, "no claimed share");
     }
 
-    function testGenesisTokenConfiguresWithDelay() external {
-        _deploySystemSpecifyingGenesisDelay(5);
-        // Phase 尚未开始，baseRound 夹取为 1
-        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 6, "gated by delay");
+    function testGenesisTokenConfiguresAtExplicitRound() external {
+        _deploySystemSpecifyingGenesisStartRound(5);
+        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 5, "explicit round");
     }
 
-    // ============ 3. 创世前夹取：currentPhase()==0 ============
+    // ============ 3. 创世前配置：currentPhase()==0 ============
 
-    function testGenesisPendingPhaseClampsBaseRoundToOne() external view {
+    function testGenesisPendingPhaseAcceptsRoundOne() external view {
         require(phase.currentPhase() == 0, "phase not started");
-        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 1, "base round clamped to 1");
+        require(distributor.airdropInfo(address(firstToken)).claimableFromRound == 1, "starts at 1");
     }
 
     function testClaimBeforeGenesisRevertsWithClaimRoundNotReached() external {
@@ -70,16 +68,16 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
     function testSubTokenLaunchViaCallbackConfiguresDistributor() external {
         bytes32 subRoot = keccak256("sub root");
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(subRoot, 2));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(subRoot, 3));
 
         require(distributor.airdropInfo(subToken).merkleRoot == subRoot, "sub root");
-        require(distributor.airdropInfo(subToken).claimableFromRound == 3, "base 1 + delay 2");
+        require(distributor.airdropInfo(subToken).claimableFromRound == 3, "configured round");
         require(distributor.airdropInfo(subToken).totalClaimedShare == 0, "no claimed share");
         require(distributor.airdropInfo(subToken).merkleRoot != GENESIS_ROOT, "distinct from genesis");
     }
 
     function testSubTokenLaunchDeliversSupplyToDistributor() external {
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(keccak256("r"), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(keccak256("r"), 1));
         require(LOVE20Token(subToken).balanceOf(address(distributor)) == LAUNCH_AMOUNT, "sub supply held");
     }
 
@@ -87,7 +85,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
     function testGenesisAndSubTokenConfigurationsAreIsolated() external {
         bytes32 subRoot = keccak256("sub root");
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(subRoot, 3));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(subRoot, 4));
 
         require(distributor.airdropInfo(address(firstToken)).merkleRoot == GENESIS_ROOT, "genesis root kept");
         require(distributor.airdropInfo(subToken).merkleRoot == subRoot, "sub root kept");
@@ -112,7 +110,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
 
         uint256 share = ALICE_SHARE;
         bytes32[] memory proof = _merkleProof(leaves, 0);
@@ -139,7 +137,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
 
         uint256 share = ALICE_SHARE;
         (bool ok, bytes memory data) = _callAs(
@@ -159,7 +157,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         // 份额 10% / 30% / 60%，按从小到大顺序领取
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
         LOVE20Token token = LOVE20Token(subToken);
 
         uint256 pool = token.balanceOf(address(distributor));
@@ -188,7 +186,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         LOVE20Token token = LOVE20Token(subToken);
 
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
@@ -227,7 +225,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
 
         uint256 share = BOB_SHARE;
         bytes32[] memory proof = _merkleProof(leaves, 1);
@@ -247,7 +245,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 1));
         bytes32[] memory proof = _merkleProof(leaves, 0);
 
         require(distributor.claimableAmount(address(0xdead), ALICE, 1e17, proof) == 0, "unconfigured token");
@@ -260,27 +258,38 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         require(distributor.claimableAmount(subToken, ALICE, ALICE_SHARE, proof) == 0, "already claimed");
     }
 
-    // ============ 21./22. 延迟轮次语义 ============
+    // ============ 21./22. 起始轮次语义 ============
 
-    function testZeroDelayIsClaimableInTheSameRound() external {
+    function testClaimableFromRoundStaysFixedAsPhaseAdvances() external {
+        IAirdropDistributor reader = distributor;
+        require(reader.claimableFromRound(address(0xdead)) == 0, "unconfigured");
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(keccak256("sub"), 3));
+        require(reader.claimableFromRound(subToken) == 3, "future start");
+
+        _rollToPhase(4);
+        require(reader.claimableFromRound(address(firstToken)) == 1, "fixed genesis start");
+        require(reader.claimableFromRound(subToken) == 3, "fixed sub-token start");
+    }
+
+    function testCurrentStartRoundIsClaimableInTheSameRound() external {
         _rollToPhase(4);
         require(phase.currentPhase() == 4, "at round 4");
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 4));
         require(distributor.airdropInfo(subToken).claimableFromRound == 4, "same round");
 
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
         require(distributor.isClaimed(subToken, ALICE), "claimed immediately");
     }
 
-    function testOneRoundDelayBecomesClaimableOnlyInTheNextRound() external {
+    function testFutureStartRoundBecomesClaimableAtConfiguredRound() external {
         _rollToPhase(4);
 
         bytes32[] memory leaves = _threeLeaves();
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 5));
         require(distributor.airdropInfo(subToken).claimableFromRound == 5, "next round");
 
         bytes32[] memory proof = _merkleProof(leaves, 0);
@@ -302,11 +311,11 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
     function testGenesisPendingPhaseCannotClaimBeforeOriginAndPaysAfter() external {
         bytes32[] memory leaves = _threeLeaves();
-        // 首币已用 GENESIS_ROOT 配置；此处构造一个延迟为 0 的子币以覆盖创世前夹取路径
+        // 首币已用 GENESIS_ROOT 配置；此处构造一个从第 1 轮开放的子币
         address subToken =
-            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+            _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         require(phase.currentPhase() == 0, "still pre-genesis");
-        require(distributor.airdropInfo(subToken).claimableFromRound == 1, "clamped to round 1");
+        require(distributor.airdropInfo(subToken).claimableFromRound == 1, "starts at round 1");
 
         _assertRevertSelector(
             ALICE,
@@ -323,7 +332,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
     function testAirdropInfosPaginationSemantics() external {
         _rollToPhase(1);
-        address subTokenA = _launchSubToken(ALICE, aliceMemberId, "SUA", _distributorData(keccak256("a"), 0));
+        address subTokenA = _launchSubToken(ALICE, aliceMemberId, "SUA", _distributorData(keccak256("a"), 1));
         address subTokenB = _launchSubToken(BOB, bobMemberId, "SUB", _distributorData(keccak256("b"), 1));
 
         // 首币 + 两个子币 = 3 条
@@ -358,8 +367,8 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 2));
-        _rollToPhase(3);
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(root, 4));
+        _rollToPhase(4);
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
 
         (AirdropInfo[] memory infos, ) = distributor.airdropInfos(0, 10, false);
@@ -377,7 +386,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         AirdropInfo memory subInfo = infos[1];
         require(subInfo.tokenAddress == subToken, "sub address");
         require(subInfo.merkleRoot == root, "sub root");
-        require(subInfo.claimableFromRound == 3, "sub round");
+        require(subInfo.claimableFromRound == 4, "sub round");
         require(subInfo.totalClaimedShare == ALICE_SHARE, "sub claimed share");
         require(subInfo.totalRemainingShare == TOTAL_SHARE - ALICE_SHARE, "sub remaining");
         require(subInfo.remainingAmount == LAUNCH_AMOUNT - 10 ether, "sub balance");
@@ -392,7 +401,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
 
     /// 发射一个普通子币并返回地址；调用者持有对应 member NFT
     function _launchSub(address launcher, uint256 memberId, string memory symbol) internal returns (address) {
-        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 0));
+        return _launchSubToken(launcher, memberId, symbol, _distributorData(keccak256("snapshot root"), 1));
     }
 
     function _readSnapshotUriFromInfos(address tokenAddress) internal view returns (string memory snapshotUri) {
@@ -623,8 +632,8 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
         bytes32 root = _merkleRoot(leaves);
-        address noUri = _launchSubToken(ALICE, aliceMemberId, "NOU", _distributorData(root, 0));
-        address withUri = _launchSubToken(ALICE, aliceMemberId, "WIT", _distributorData(root, 0));
+        address noUri = _launchSubToken(ALICE, aliceMemberId, "NOU", _distributorData(root, 1));
+        address withUri = _launchSubToken(ALICE, aliceMemberId, "WIT", _distributorData(root, 1));
 
         vm.prank(ALICE);
         distributor.updateSnapshotUri(withUri, "https://love20bsc.github.io/docs/snapshot.json");
@@ -674,8 +683,8 @@ contract AirdropDistributorTest is LaunchDeployFixture {
     // ============ Helpers ============
 
     /// 在既有系统之外重新部署一套，用于需要指定创世延迟的场景
-    function _deploySystemSpecifyingGenesisDelay(uint256 genesisClaimDelayRounds) private {
-        _deploySystem(GENESIS_ROOT, genesisClaimDelayRounds);
+    function _deploySystemSpecifyingGenesisStartRound(uint256 genesisClaimableFromRound) private {
+        _deploySystem(GENESIS_ROOT, genesisClaimableFromRound);
     }
 
     function _readSnapshotUriUpdatedEvent(AirdropVm.Log[] memory logs, address tokenAddress)
@@ -701,7 +710,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
     function testAirdropInfoMatchesPagedEntryForEveryField() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
         _claimAs(ALICE, subToken, ALICE_SHARE, _merkleProof(leaves, 0));
         vm.prank(ALICE);
         distributor.updateSnapshotUri(subToken, "https://love20bsc.github.io/docs/s.json");
@@ -723,7 +732,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
     function testTotalClaimedAmountAccumulatesAndConservesSupply() external {
         _rollToPhase(1);
         bytes32[] memory leaves = _threeLeaves();
-        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 0));
+        address subToken = _launchSubToken(ALICE, aliceMemberId, "SUB", _distributorData(_merkleRoot(leaves), 1));
 
         require(distributor.airdropInfo(subToken).totalClaimedAmount == 0, "nothing claimed yet");
 
@@ -769,7 +778,7 @@ contract AirdropDistributorTest is LaunchDeployFixture {
         // creates that token afterwards, so for a window the configured tokenAddress has no code.
         // Build exactly that window: point the distributor at an address that is still empty.
         AirdropDistributor fresh = new AirdropDistributor(
-            address(this), address(phase), address(0xF00D), GENESIS_ROOT, 0, GENESIS_SNAPSHOT_URI
+            address(this), address(phase), address(0xF00D), GENESIS_ROOT, 1, GENESIS_SNAPSHOT_URI
         );
         require(address(0xF00D).code.length == 0, "target really has no code");
 

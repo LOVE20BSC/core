@@ -79,7 +79,7 @@ MAX_SUPPLY=1e28                              # 每个代币的最大铸币上限
 
 # 首币空投（distributor 为首币首批供应的接收方，由部署顺序决定，不再配置地址）
 GENESIS_AIRDROP_MERKLE_ROOT=0x...            # 首币份额 Merkle Root；零值在广播前失败
-GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS=1         # 首币可铸造轮次 = max(currentPhase,1) + 该值；须 <= 1000
+GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND=2       # 首币起始可铸造轮次；须 >= 部署时当前轮（创世前至少为 1）
 GENESIS_AIRDROP_SNAPSHOT_URI=https://love20bsc.github.io/core/script/network/<network>/airdrop.json
 
 # MemberNFT
@@ -124,14 +124,16 @@ FEE_SETTLEMENT_RATIO=25e14   # 0.25%，即标准部署的上限。结算单位 =
 
 值可写成 `<整数>e<指数>`（`1e17` 即 10%）或带下划线的分组写法（`1_000_000`），由 `script/deploy/params.sh` 在载入时展开为十进制再导出。展开是纯词法的：没有键表，新增或删除参数都不需要改载入器；只对整体形如 `<整数>e<整数>` 的值生效，其余原样保留，写错的写法会留给 `vm.envUint` 在广播前报错。尾数必须是不带小数点的整数，`2.5e15` 不会被展开（写成 `25e14`）。行尾 `#` 注释在展开前丢弃。该机制只作用于 `*.params`，`.account` 仍直接 `source`（密码可能含 `#`）。
 
-三个步骤在载入前用 `params_require_values` 按文件断言创世 Merkle Root 与 URI 非空，避免缺键时继承调用方环境变量；其余参数由 `DeployCore` 在广播前校验。
+三个步骤在载入前用 `params_require_values` 检查创世 Merkle Root、领取起始轮与 URI 非空，避免缺键时继承调用方环境变量。
 
-`core.params` 缺任一键，部署会在模拟阶段因读不到环境变量而失败；全部部署期静态参数由 `DeployCore` 在广播前校验，部署后再由 `_validateDeployment` 逐项核对完整绑定图（含 `Launch.MAX_TOKEN_SYMBOL_LENGTH` 与广播前副本相等），`21_check.sh` 独立复核（含首币 `totalSupply`、首币在预测的 `AirdropDistributor` 地址的余额、首币的 Merkle Root 与可铸造轮次，以及 `TOKEN_SYMBOL_LENGTH + TEST_PREFIX_BYTES <= MAX_TOKEN_SYMBOL_LENGTH` 的 Test 前缀余量，金额与轮次从链上读取）：MemberNFT 四项非零、Phase 五项非零且 `ADJUST_THRESHOLD <= 1e18`、`0 < LAUNCH_COUNT_THRESHOLD_RATIO <= 1e18`、`MAX_LAUNCH_COUNT/TOKEN_SYMBOL_LENGTH` 非零、`1e18 <= LAUNCH_AMOUNT <= MAX_SUPPLY`、`PROPOSAL_REWARD_MIN_VOTE_RATIO <= 1e18`、两项激励比例之和 `<= 1e18`、`BOOST_STAKE_SUPPLY_FACTOR > 0`（建议 1–10，非校验条件）、`BOOST_STAKE_MULTIPLIER > 0`（建议 1–20，非校验条件）、`0 < SUBMIT_MIN_RATIO <= 1e18`、`PROMISED_WAITING_PHASES_MIN > 0` 且 `<= MAX`、`0 < FEE_SETTLEMENT_RATIO <= 0.25%`（`MAX_FEE_SETTLEMENT_RATIO`）、`GENESIS_AIRDROP_MERKLE_ROOT != 0` 且 `GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS <= 1000`（`AirdropDistributor.MAX_CLAIM_DELAY_ROUNDS`）。合约构造函数只保存配置，不做静态零值校验；依赖代码与派生值由部署脚本核对。
+`core.params` 缺任一键，部署会在模拟阶段因读不到环境变量而失败；全部部署期静态参数由 `DeployCore` 在广播前校验，部署后再由 `_validateDeployment` 逐项核对完整绑定图，`21_check.sh` 独立复核首币 `totalSupply`、分发器余额、Merkle Root 与起始轮次。起始轮必须非零且不早于部署时当前轮，创世前最低为第 1 轮。
+
+部署检查还包括 `Launch.MAX_TOKEN_SYMBOL_LENGTH` 与广播前副本相等、`TOKEN_SYMBOL_LENGTH + TEST_PREFIX_BYTES <= MAX_TOKEN_SYMBOL_LENGTH`、MemberNFT 四项非零、Phase 五项非零且 `ADJUST_THRESHOLD <= 1e18`、`0 < LAUNCH_COUNT_THRESHOLD_RATIO <= 1e18`、`MAX_LAUNCH_COUNT/TOKEN_SYMBOL_LENGTH` 非零、`1e18 <= LAUNCH_AMOUNT <= MAX_SUPPLY`、`PROPOSAL_REWARD_MIN_VOTE_RATIO <= 1e18`、两项激励比例之和 `<= 1e18`、`BOOST_STAKE_SUPPLY_FACTOR > 0`（建议 1–10，非校验条件）、`BOOST_STAKE_MULTIPLIER > 0`（建议 1–20，非校验条件）、`0 < SUBMIT_MIN_RATIO <= 1e18`、`PROMISED_WAITING_PHASES_MIN > 0` 且 `<= MAX`、`0 < FEE_SETTLEMENT_RATIO <= 0.25%`（`MAX_FEE_SETTLEMENT_RATIO`）、`GENESIS_AIRDROP_MERKLE_ROOT != 0`。跨轮复查时，链上起始轮应与配置值一致。
 
 `LAUNCH_AMOUNT >= 1e18`（= `AirdropDistributor.TOTAL_SHARE`）是**承重**约束：它是「`claim` 不检查 `amount == 0`」的前提——份额 `share >= 1`、剩余份额 `remainingShare <= 1e18` 时，`amount = floor(balance × share ÷ remainingShare) >= 1`。链下生成器必须把份额精确归一到 `1e18`。
 
 **重要参数说明：**
-- `GENESIS_AIRDROP_MERKLE_ROOT` / `GENESIS_AIRDROP_CLAIM_DELAY_ROUNDS` / `GENESIS_AIRDROP_SNAPSHOT_URI`: 首币空投配置，构造 `AirdropDistributor` 时一次写入；首币 URI 此后不可修改。URI 必须指向本网络的快照，长度不超过 256 字节。`DeployCore` 在广播前复用 `CheckSnapshot` 校验本网络快照的 root、名单数量、重复地址、每条证明和份额总和；链上无法校验整个文件，不能省略该检查
+- `GENESIS_AIRDROP_MERKLE_ROOT` / `GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND` / `GENESIS_AIRDROP_SNAPSHOT_URI`: 首币空投配置，构造 `AirdropDistributor` 时一次写入；起始轮是绝对轮次，首币 URI 此后不可修改。URI 必须指向本网络的快照，长度不超过 256 字节。`DeployCore` 在广播前复用 `CheckSnapshot` 校验本网络快照的 root、名单数量、重复地址、每条证明和份额总和；链上无法校验整个文件，不能省略该检查
 - 标准部署用 `AirdropDistributor` 接收首币首批供应。脚本按部署者的 `nonce + 1` 预测分发器地址，并核对部署结果。
 - 首币的 minter 自动绑定本次部署的 Mint 地址，部署参数中没有 minter 项。
 - 根父币（WETH）无需配置：`DeployCore` 从 `Router.WETH()` 读取，BSC 主网/测试网即官方 WBNB，Anvil 本地即 dex 部署的 WETH9。

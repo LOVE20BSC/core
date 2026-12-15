@@ -42,9 +42,9 @@ interface IAirdropDistributorErrors {
     );
     error TokenAlreadyConfigured(address tokenAddress);
     error ZeroMerkleRoot();
-    error ClaimDelayRoundsExceeded(
-        uint256 claimDelayRounds,
-        uint256 maxClaimDelayRounds
+    error ClaimableFromRoundTooEarly(
+        uint256 claimableFromRound,
+        uint256 minimumRound
     );
     error ClaimRoundNotReached(
         address tokenAddress,
@@ -80,7 +80,6 @@ interface IAirdropDistributor is
     function LAUNCH_ADDRESS() external view returns (address);
     function PHASE_ADDRESS() external view returns (address);
     function TOTAL_SHARE() external view returns (uint256);
-    function MAX_CLAIM_DELAY_ROUNDS() external view returns (uint256);
     function MAX_SNAPSHOT_URI_BYTES() external view returns (uint256);
 
     function claim(
@@ -89,6 +88,7 @@ interface IAirdropDistributor is
         bytes32[] calldata proof
     ) external returns (uint256 amount);
 
+    function claimableFromRound(address tokenAddress) external view returns (uint256);
     function isClaimed(address tokenAddress, address claimer) external view returns (bool);
     function claimedAmount(address tokenAddress, address claimer) external view returns (uint256);
     function claimableAmount(

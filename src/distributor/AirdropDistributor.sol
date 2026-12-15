@@ -16,7 +16,6 @@ contract AirdropDistributor is IAirdropDistributor {
     using Pagination for address[];
 
     uint256 public constant TOTAL_SHARE = 1e18;
-    uint256 public constant MAX_CLAIM_DELAY_ROUNDS = 1000;
     uint256 public constant MAX_SNAPSHOT_URI_BYTES = 256;
 
     uint256 private constant AIRDROP_CONFIG_BYTES = 64;
@@ -82,13 +81,13 @@ contract AirdropDistributor is IAirdropDistributor {
         address phaseAddress,
         address genesisTokenAddress,
         bytes32 genesisMerkleRoot,
-        uint256 genesisClaimDelayRounds,
+        uint256 genesisClaimableFromRound,
         string memory genesisSnapshotUri
     ) {
         LAUNCH_ADDRESS = launchAddress;
         PHASE_ADDRESS = phaseAddress;
 
-        _configure(genesisTokenAddress, genesisMerkleRoot, genesisClaimDelayRounds, 0);
+        _configure(genesisTokenAddress, genesisMerkleRoot, genesisClaimableFromRound, 0);
         _setSnapshotUri(genesisTokenAddress, genesisSnapshotUri);
     }
 
@@ -102,8 +101,8 @@ contract AirdropDistributor is IAirdropDistributor {
         if (distributorData.length != AIRDROP_CONFIG_BYTES) {
             revert InvalidDistributorDataLength(distributorData.length, AIRDROP_CONFIG_BYTES);
         }
-        (bytes32 merkleRoot, uint256 claimDelayRounds) = abi.decode(distributorData, (bytes32, uint256));
-        _configure(tokenAddress, merkleRoot, claimDelayRounds, launcherMemberId);
+        (bytes32 merkleRoot, uint256 startRound) = abi.decode(distributorData, (bytes32, uint256));
+        _configure(tokenAddress, merkleRoot, startRound, launcherMemberId);
     }
 
     function claim(
@@ -153,6 +152,10 @@ contract AirdropDistributor is IAirdropDistributor {
             snapshotUri: snapshotUri,
             prevSnapshotUri: prevSnapshotUri
         });
+    }
+
+    function claimableFromRound(address tokenAddress) external view returns (uint256) {
+        return _claimableFromRoundByTokenAddress[tokenAddress];
     }
 
     function isClaimed(address tokenAddress, address claimer) external view returns (bool) {
@@ -240,11 +243,11 @@ contract AirdropDistributor is IAirdropDistributor {
         }
 
         uint256 currentRound = IPhase(PHASE_ADDRESS).currentPhase();
-        uint256 claimableFromRound = _claimableFromRoundByTokenAddress[tokenAddress];
-        if (currentRound < claimableFromRound) {
+        uint256 startRound = _claimableFromRoundByTokenAddress[tokenAddress];
+        if (currentRound < startRound) {
             quote.rejection = ClaimRejection.ClaimRoundNotReached;
             quote.currentRound = currentRound;
-            quote.claimableFromRound = claimableFromRound;
+            quote.claimableFromRound = startRound;
             return quote;
         }
 
@@ -302,28 +305,25 @@ contract AirdropDistributor is IAirdropDistributor {
     function _configure(
         address tokenAddress,
         bytes32 merkleRoot,
-        uint256 claimDelayRounds,
+        uint256 startRound,
         uint256 launcherMemberId
     ) internal {
         if (_merkleRootByTokenAddress[tokenAddress] != bytes32(0)) revert TokenAlreadyConfigured(tokenAddress);
         if (merkleRoot == bytes32(0)) revert ZeroMerkleRoot();
-        if (claimDelayRounds > MAX_CLAIM_DELAY_ROUNDS) {
-            revert ClaimDelayRoundsExceeded(claimDelayRounds, MAX_CLAIM_DELAY_ROUNDS);
+        uint256 minimumRound = Math.max(1, IPhase(PHASE_ADDRESS).currentPhase());
+        if (startRound < minimumRound) {
+            revert ClaimableFromRoundTooEarly(startRound, minimumRound);
         }
 
-        uint256 currentRound = IPhase(PHASE_ADDRESS).currentPhase();
-        uint256 baseRound = currentRound == 0 ? 1 : currentRound;
-        uint256 claimableFromRound = baseRound + claimDelayRounds;
-
         _merkleRootByTokenAddress[tokenAddress] = merkleRoot;
-        _claimableFromRoundByTokenAddress[tokenAddress] = claimableFromRound;
+        _claimableFromRoundByTokenAddress[tokenAddress] = startRound;
         _launcherMemberIdByTokenAddress[tokenAddress] = launcherMemberId;
         _tokenAddresses.push(tokenAddress);
 
         emit AirdropConfigured({
             tokenAddress: tokenAddress,
             merkleRoot: merkleRoot,
-            claimableFromRound: claimableFromRound
+            claimableFromRound: startRound
         });
     }
 }

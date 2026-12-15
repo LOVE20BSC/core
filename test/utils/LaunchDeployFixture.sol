@@ -108,7 +108,7 @@ abstract contract LaunchDeployFixture {
 
     /// 部署 Phase / AirdropDistributor / Launch / MemberNFT，并给四个成员铸身份与发射次数。
     /// Phase 的 ORIGIN_BLOCKS 固定在未来，因此部署后 currentPhase() == 0。
-    function _deploySystem(bytes32 genesisMerkleRoot, uint256 genesisClaimDelayRounds) internal {
+    function _deploySystem(bytes32 genesisMerkleRoot, uint256 genesisClaimableFromRound) internal {
         phaseOriginBlocks = block.number + 1000;
 
         pairFactory = new AirdropPairFactoryMock();
@@ -132,7 +132,7 @@ abstract contract LaunchDeployFixture {
             address(phase),
             predictedFirstToken,
             genesisMerkleRoot,
-            genesisClaimDelayRounds,
+            genesisClaimableFromRound,
             GENESIS_SNAPSHOT_URI
         );
 
@@ -202,8 +202,8 @@ abstract contract LaunchDeployFixture {
         );
     }
 
-    function _distributorData(bytes32 merkleRoot, uint256 claimDelayRounds) internal pure returns (bytes memory) {
-        return abi.encode(merkleRoot, claimDelayRounds);
+    function _distributorData(bytes32 merkleRoot, uint256 claimableFromRound) internal pure returns (bytes memory) {
+        return abi.encode(merkleRoot, claimableFromRound);
     }
 
     function _leaf(address claimer, uint256 share) internal pure returns (bytes32) {
