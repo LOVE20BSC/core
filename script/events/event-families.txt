@@ -11,8 +11,8 @@ MemberMinted core.member
 RoundRewardReserved core.round
 GovRewardMinted core.round
 ProposalRewardMinted core.round
-ProposalRewardBurned core.round
-RewardBurned core.round
+ProposalRewardCancelled core.round
+RewardCancelled core.round
 PhaseSynchronized core.phase
 PromisedWaitingPhasesIncreased core.stake
 LiquidityStaked core.stake

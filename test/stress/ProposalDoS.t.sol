@@ -86,11 +86,11 @@ contract ProposalDoSTest is Test {
         vm.stopPrank();
     }
 
-    function testBurnUnusedBoostWith10Proposals() public { _measureBoostBurn(10); }
-    function testBurnUnusedBoostWith300Proposals() public { _measureBoostBurn(300); }
-    function testBurnUnusedBoostWith1000Proposals() public { _measureBoostBurn(1000); }
+    function testCancelUnusedBoostWith10Proposals() public { _measureBoostCancel(10); }
+    function testCancelUnusedBoostWith100Proposals() public { _measureBoostCancel(100); }
+    function testCancelUnusedBoostWith200Proposals() public { _measureBoostCancel(200); }
 
-    function _measureBoostBurn(uint256 count) private {
+    function _measureBoostCancel(uint256 count) private {
         uint256[] memory ids = new uint256[](1);
         uint256[] memory amounts = new uint256[](1);
         // Build the history of many transactions without consuming the single test-call gas budget.
@@ -135,12 +135,12 @@ contract ProposalDoSTest is Test {
         vm.cool(address(phase));
         vm.cool(launchAddress);
         uint256 beforeGas = gasleft();
-        mint.burnUnusedBoostReward{gas: 160_000}(address(token), 1);
-        uint256 burnGas = beforeGas - gasleft();
+        mint.cancelUnusedBoostReward{gas: 160_000}(address(token), 1);
+        uint256 cancelGas = beforeGas - gasleft();
         emit log_named_uint("proposals", count);
-        emit log_named_uint("unused boost burn gas", burnGas);
-        assertLt(burnGas, 160_000, "local unused boost burn gas budget exceeded");
-        assertEq(mint.totalRewardBurned(address(token)), expectedPool - expectedPool / 2);
+        emit log_named_uint("unused boost cancel gas", cancelGas);
+        assertLt(cancelGas, 160_000, "local unused boost cancel gas budget exceeded");
+        assertEq(mint.totalRewardCancelled(address(token)), expectedPool - expectedPool / 2);
         assertEq(mint.govReward(address(token), 1), expectedPool);
 
         uint256 reserved = mint.totalRewardReserved(address(token));

@@ -118,8 +118,8 @@ contract MintIntegrationTest {
     }
 
     /// @notice Test 2: Multi-token minting - Same member votes on 2 tokens
-    /// @notice The boost half now pays the full theoretical amount; no overflow is burned.
-    function testIntegration_BoostPaysFullTheoreticalWithoutBurn() public {
+    /// @notice The boost half now pays the full theoretical amount; no overflow is cancelled.
+    function testIntegration_BoostPaysFullTheoreticalWithoutCancel() public {
         // A tiny vote share with the whole boost pool used to overflow the 2x output cap.
         vote.setMemberVotes(address(token), 1, 1, 10);
         vote.setTotalVotes(address(token), 1, 1000);
@@ -137,9 +137,9 @@ contract MintIntegrationTest {
         MintVm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 mintedTopic = keccak256("GovRewardMinted(address,uint256,uint256,uint256,uint256,uint256)");
-        bytes32 burnedTopic = keccak256("RewardBurned(address,uint256,uint256,uint256,uint8)");
+        bytes32 cancelledTopic = keccak256("RewardCancelled(address,uint256,uint256,uint256,uint8)");
         uint256 mintedSeen;
-        uint256 overflowBurns;
+        uint256 overflowCancels;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].topics[0] == mintedTopic) {
                 (uint256 emittedVote, uint256 emittedBoost, uint256 emittedMinted) =
@@ -149,12 +149,12 @@ contract MintIntegrationTest {
                 require(emittedMinted == mint.totalRewardMinted(address(token)), "the event carries the minted total");
                 mintedSeen += 1;
             }
-            if (logs[i].topics[0] != burnedTopic) continue;
+            if (logs[i].topics[0] != cancelledTopic) continue;
             (, , uint8 reason) = abi.decode(logs[i].data, (uint256, uint256, uint8));
-            if (reason == 2) overflowBurns += 1;
+            if (reason == 2) overflowCancels += 1;
         }
         require(mintedSeen == 1, "missing GovRewardMinted");
-        require(overflowBurns == 0, "no BoostOverflow burn may be emitted");
+        require(overflowCancels == 0, "no BoostOverflow cancel may be emitted");
     }
 
     function testIntegration_MultiTokenMinting() public {
@@ -508,13 +508,13 @@ contract MintIntegrationTest {
         uint256 govPool = mint.govReward(address(token), 1);
         uint256 proposalPool = mint.proposalReward(address(token), 1);
 
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
         vm.prank(member1);
         mint.mintGovReward(address(token), 1, 1, member1);
         vm.prank(executor);
         mint.mintProposalReward(address(token), 1, 1, executor);
 
-        assertEq(mint.totalRewardBurned(address(token)), 0, "voters had boost shares");
+        assertEq(mint.totalRewardCancelled(address(token)), 0, "voters had boost shares");
         assertEq(mint.totalRewardMinted(address(token)), govPool + proposalPool, "both pools minted");
         assertEq(mint.totalRewardReserved(address(token)), reserved, "original total reserved");
         assertEq(mint.govReward(address(token), 1), govPool, "original gov pool");

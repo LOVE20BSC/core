@@ -148,8 +148,8 @@ contract MintCoverageTest {
         require(settled > 0, "settled amount");
         require(mint.totalRewardMinted(address(token)) == settled, "minted ledger");
 
-        // Destroying the tokens releases the reservation through `totalRewardMinted`, so the budget
-        // effect matches the settle-by-burn path while supply returns to where it started.
+        // Destroying the already-minted tokens lowers supply while the reservation remains settled
+        // through `totalRewardMinted`.
         uint256 availableAfterSettle = mint.rewardAvailable(address(token));
         vm.prank(TARGET);
         token.burn(settled);
@@ -159,10 +159,10 @@ contract MintCoverageTest {
         );
     }
 
-    function testExplicitBoostBurnKeepsVoteAndProposalRewardsPayable() public {
+    function testExplicitBoostCancelKeepsVoteAndProposalRewardsPayable() public {
         setupMint(990, 10000, 1e17, 1e17);
-        mint.burnUnusedBoostReward(address(token), 1);
-        require(mint.totalRewardBurned(address(token)) == 451, "boost pool includes the odd unit");
+        mint.cancelUnusedBoostReward(address(token), 1);
+        require(mint.totalRewardCancelled(address(token)) == 451, "boost pool includes the odd unit");
 
         (uint256 voteReward, uint256 boostReward) = mint.mintGovReward(address(token), 1, 1, address(this));
         require(voteReward == 450 && boostReward == 0, "vote reward remains payable");
@@ -171,45 +171,45 @@ contract MintCoverageTest {
         require(mint.reservedAvailable(address(token)) == 0, "both pools are fully settled");
     }
 
-    function testUnusedBoostBurnSkipsZeroAmountEvents() public {
+    function testUnusedBoostCancelSkipsZeroAmountEvents() public {
         totalVoteAmountValue = 100;
         firstVotes = 100;
         proposalCount = 1;
         setupMint(999, 1000, 1e15, 1e15);
-        uint256 burnedBefore = mint.totalRewardBurned(address(token));
+        uint256 cancelledBefore = mint.totalRewardCancelled(address(token));
         vm.recordLogs();
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
         MintVm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 burnedSig = keccak256("RewardBurned(address,uint256,uint256,uint256,uint8)");
-        uint256 burnedCount;
+        bytes32 cancelledSig = keccak256("RewardCancelled(address,uint256,uint256,uint256,uint8)");
+        uint256 cancelledCount;
         for (uint256 i; i < logs.length; i++) {
-            if (logs[i].emitter == address(mint) && logs[i].topics[0] == burnedSig) {
-                burnedCount++;
+            if (logs[i].emitter == address(mint) && logs[i].topics[0] == cancelledSig) {
+                cancelledCount++;
             }
         }
-        require(burnedCount == 0, "zero amounts not emitted");
-        require(mint.totalRewardBurned(address(token)) == burnedBefore, "burned unchanged");
+        require(cancelledCount == 0, "zero amounts not emitted");
+        require(mint.totalRewardCancelled(address(token)) == cancelledBefore, "cancelled unchanged");
     }
 
-    function testBurnSkipsZeroAmountPoolCancellationEvent() public {
+    function testCancelSkipsZeroAmountPoolCancellationEvent() public {
         totalVoteAmountValue = 999;
         firstVotes = 1;
         proposalCount = 1;
         minVoteRatio = 999e15;
         setupMint(999, 1000, 1e15, 1e15);
-        uint256 burnedBefore = mint.totalRewardBurned(address(token));
+        uint256 cancelledBefore = mint.totalRewardCancelled(address(token));
         vm.recordLogs();
-        mint.burnProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 1);
         MintVm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 burnedSig = keccak256("RewardBurned(address,uint256,uint256,uint256,uint8)");
-        uint256 burnedCount;
+        bytes32 cancelledSig = keccak256("RewardCancelled(address,uint256,uint256,uint256,uint8)");
+        uint256 cancelledCount;
         for (uint256 i; i < logs.length; i++) {
-            if (logs[i].emitter == address(mint) && logs[i].topics[0] == burnedSig) {
-                burnedCount++;
+            if (logs[i].emitter == address(mint) && logs[i].topics[0] == cancelledSig) {
+                cancelledCount++;
             }
         }
-        require(burnedCount == 0, "zero proposal pool not emitted");
-        require(mint.totalRewardBurned(address(token)) == burnedBefore, "burned unchanged");
+        require(cancelledCount == 0, "zero proposal pool not emitted");
+        require(mint.totalRewardCancelled(address(token)) == cancelledBefore, "cancelled unchanged");
     }
 
     function testGovMintRoundNotReady() public {

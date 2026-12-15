@@ -132,7 +132,7 @@ contract MintEdgeCasesTest {
         currentPhaseValue = 5;
         address unregistered = address(0xBEEF);
         vm.expectRevert(abi.encodeWithSelector(IMintErrors.TokenNotRegistered.selector, unregistered));
-        mint.burnUnusedBoostReward(unregistered, 1);
+        mint.cancelUnusedBoostReward(unregistered, 1);
 
         vm.expectRevert(abi.encodeWithSelector(IMintErrors.TokenNotRegistered.selector, unregistered));
         mint.mintGovReward(unregistered, 1, 1, address(this));

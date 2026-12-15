@@ -176,7 +176,7 @@ contract MintTest {
         require(votes[0] == 450 && votes[1] == 405, "round order");
         require(boosts[0] + boosts[1] == 0, "no voter boost");
         require(token.balanceOf(address(this)) == 1855 && mint.totalRewardMinted(address(token)) == 855, "batch reward");
-        require(mint.totalRewardBurned(address(token)) == 0, "batch leaves boost reserves intact");
+        require(mint.totalRewardCancelled(address(token)) == 0, "batch leaves boost reserves intact");
     }
 
     function testBatchFailureRollsBackRewardsAndLaunchCounts() public {
@@ -245,7 +245,7 @@ contract MintTest {
         mint.mintGovReward(address(token), 1, 1, address(this));
         require(issuedLaunchCount[address(token)] == MAX_LAUNCH_COUNT, "cap exceeded");
         require(mint.launchCredit(address(token), 1) == 40, "capped credit lost");
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
         reserveRound(2);
         mint.mintGovReward(address(token), 2, 1, address(this));
         require(mint.launchCredit(address(token), 1) == 40, "credit grew after cap");
@@ -328,7 +328,7 @@ contract MintTest {
         require(mint.proposalReward(tokenAddress, 1) > 0, "round has a reserved proposal pool");
         require(!mint.isProposalIdWithReward(tokenAddress, 1, 1), "zero votes cannot qualify");
 
-        mint.burnProposalReward(tokenAddress, 1, 1);
+        mint.cancelProposalReward(tokenAddress, 1, 1);
         (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(tokenAddress, 1, 1);
         require(amount == 0 && status == ProposalRewardStatus.Unsettled, "zero-vote proposal stays unsettled");
 
@@ -356,7 +356,7 @@ contract MintTest {
         require(!minted && mint.totalRewardMinted(address(token)) == 0, "zero gov reward consumed state");
     }
 
-    function testZeroVoteRoundCannotMintOrBurnReward() public {
+    function testZeroVoteRoundCannotMintOrCancelReward() public {
         totalVoteAmountValue = 0;
         memberVoteAmount = 0;
         firstVotes = 0;
@@ -370,12 +370,12 @@ contract MintTest {
         );
         mint.mintProposalReward(address(token), 2, 1, address(this));
         vm.recordLogs();
-        mint.burnUnusedBoostReward(address(token), 2);
-        mint.burnProposalReward(address(token), 2, 1);
-        require(vm.getRecordedLogs().length == 0, "zero-vote burns emit no events");
+        mint.cancelUnusedBoostReward(address(token), 2);
+        mint.cancelProposalReward(address(token), 2, 1);
+        require(vm.getRecordedLogs().length == 0, "zero-vote cancellations emit no events");
         require(mint.totalRewardMinted(address(token)) == 0, "zero-vote settlement mutated state");
         require(mint.totalRewardReserved(address(token)) == 0, "zero-vote round used reserve");
-        require(mint.totalRewardBurned(address(token)) == 0, "zero-vote round burned reserve");
+        require(mint.totalRewardCancelled(address(token)) == 0, "zero-vote round cancelled reserve");
     }
 
     function testNonexistentRewardQueriesMustRevert() public {
@@ -403,7 +403,7 @@ contract MintTest {
         mint.mintGovReward(address(token), 1, 1, address(this));
         (voteReward, boostReward) = mint.mintGovReward(address(token), 1, 1, address(this));
         require(voteReward == 50 && boostReward == 250, "mint differs from query");
-        require(token.totalSupply() == 1300 && mint.totalRewardBurned(address(token)) == 0, "mint/burn ledger");
+        require(token.totalSupply() == 1300 && mint.totalRewardCancelled(address(token)) == 0, "mint/cancel ledger");
         require(mint.reservedAvailable(address(token)) == 700, "remaining reserve");
         (voteReward, boostReward, minted) = mint.govRewardByMemberId(address(token), 1, 1);
         require(voteReward == 50 && boostReward == 250 && minted, "settled query");
@@ -421,7 +421,7 @@ contract MintTest {
         require(mint.mintProposalReward(address(token), 1, 300, address(this)) == 3, "subsequent mint");
     }
 
-    function testBurnRewardReleasesOnlyTheBelowThresholdShare() public {
+    function testCancelRewardReleasesOnlyTheBelowThresholdShare() public {
         totalVoteAmountValue = 21;
         firstVotes = 1;
         secondVotes = 20;
@@ -432,28 +432,28 @@ contract MintTest {
 
         currentPhaseValue = 1;
         vm.expectRevert(abi.encodeWithSelector(IMintErrors.RoundNotEnded.selector, 1));
-        mint.burnProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 1);
         currentPhaseValue = 2;
         (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(address(token), 1, 1);
         require(amount == 0 && status == ProposalRewardStatus.Unsettled, "ineligible reward awaits settlement");
 
         vm.prank(address(0xCAFE));
-        mint.burnProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 1);
         (amount, status) = mint.proposalRewardSettlement(address(token), 1, 1);
-        require(amount == 42 && status == ProposalRewardStatus.Burned, "burned amount remains queryable");
-        require(token.totalSupply() == 1000, "burn only releases the reserve");
-        require(mint.totalRewardBurned(address(token)) == 42, "floor(900 / 21)");
+        require(amount == 42 && status == ProposalRewardStatus.Cancelled, "cancelled amount remains queryable");
+        require(token.totalSupply() == 1000, "cancellation only releases the reserve");
+        require(mint.totalRewardCancelled(address(token)) == 42, "floor(900 / 21)");
         require(mint.rewardAvailable(address(token)) == availableBefore + 42, "share becomes available");
         require(mint.proposalReward(address(token), 1) == 900, "frozen pool");
 
         vm.recordLogs();
-        mint.burnProposalReward(address(token), 1, 1);
-        mint.burnProposalReward(address(token), 1, 2);
-        mint.burnProposalReward(address(token), 1, 3);
+        mint.cancelProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 2);
+        mint.cancelProposalReward(address(token), 1, 3);
         require(vm.getRecordedLogs().length == 0, "skipped proposals emit no events");
-        require(mint.totalRewardBurned(address(token)) == 42, "duplicate, qualifying and zero-vote calls are no-ops");
+        require(mint.totalRewardCancelled(address(token)) == 42, "duplicate, qualifying and zero-vote calls are no-ops");
         vm.expectRevert(
-            abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyBurned.selector, address(token), 1, 1)
+            abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyCancelled.selector, address(token), 1, 1)
         );
         mint.mintProposalReward(address(token), 1, 1, address(this));
         require(mint.mintProposalReward(address(token), 1, 2, address(this)) == 857, "qualifying share is stable");
@@ -468,18 +468,18 @@ contract MintTest {
         setupMint(1000, 1002, 0, 1e18);
 
         require(mint.reservedAvailable(address(token)) == 2, "first vote reserves the pool");
-        mint.burnProposalReward(address(token), 1, 3);
-        mint.burnProposalReward(address(token), 1, 3);
-        mint.burnProposalReward(address(token), 1, 1);
-        require(mint.totalRewardBurned(address(token)) == 0, "individual shares round to zero");
+        mint.cancelProposalReward(address(token), 1, 3);
+        mint.cancelProposalReward(address(token), 1, 3);
+        mint.cancelProposalReward(address(token), 1, 1);
+        require(mint.totalRewardCancelled(address(token)) == 0, "individual shares round to zero");
         vm.expectRevert(
-            abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyBurned.selector, address(token), 1, 3)
+            abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyCancelled.selector, address(token), 1, 3)
         );
         mint.mintProposalReward(address(token), 1, 3, address(this));
-        mint.burnProposalReward(address(token), 1, 2);
-        require(mint.totalRewardBurned(address(token)) == 2, "final distinct proposal releases the dust");
+        mint.cancelProposalReward(address(token), 1, 2);
+        require(mint.totalRewardCancelled(address(token)) == 2, "final distinct proposal releases the dust");
         (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(address(token), 1, 2);
-        require(amount == 0 && status == ProposalRewardStatus.Burned, "round dust is not part of the proposal share");
+        require(amount == 0 && status == ProposalRewardStatus.Cancelled, "round dust is not part of the proposal share");
         require(mint.reservedAvailable(address(token)) == 0, "no locked share");
         require(mint.proposalReward(address(token), 1) == 2, "frozen pool is preserved");
     }
@@ -531,9 +531,9 @@ contract MintTest {
         vm.expectRevert(
             abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyMinted.selector, address(token), 1, 1)
         );
-        mint.burnProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 1);
         require(mint.totalRewardMinted(address(token)) == 45, "minted share settled once");
-        require(mint.totalRewardBurned(address(token)) == 0, "minted share cannot burn");
+        require(mint.totalRewardCancelled(address(token)) == 0, "minted share cannot cancel");
         mint.mintProposalReward(address(token), 1, 2, address(this));
         vm.expectRevert(
             abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyMinted.selector, address(token), 1, 2)
@@ -555,21 +555,21 @@ contract MintTest {
         mint.mintProposalReward(address(token), 1, 1, address(this));
     }
 
-    function testBurnUnusedBoostRewardRejectsUnfinishedRound() public {
+    function testCancelUnusedBoostRewardRejectsUnfinishedRound() public {
         setupMint(1000, 10000, 1e17, 1e17);
         currentPhaseValue = 1;
         vm.expectRevert(abi.encodeWithSelector(IMintErrors.RoundNotEnded.selector, 1));
-        mint.burnUnusedBoostReward(address(token), 1);
-        require(mint.totalRewardBurned(address(token)) == 0, "unfinished round burned reserve");
+        mint.cancelUnusedBoostReward(address(token), 1);
+        require(mint.totalRewardCancelled(address(token)) == 0, "unfinished round cancelled reserve");
     }
 
-    function testBurnUnusedBoostRewardRejectsRoundZero() public {
+    function testCancelUnusedBoostRewardRejectsRoundZero() public {
         setupMint(1000, 10000, 1e17, 1e17);
         vm.expectRevert(abi.encodeWithSelector(IMintErrors.RoundNotEnded.selector, 0));
-        mint.burnUnusedBoostReward(address(token), 0);
+        mint.cancelUnusedBoostReward(address(token), 0);
     }
 
-    function testUnusedBoostPoolRequiresExplicitBurn() public {
+    function testUnusedBoostPoolRequiresExplicitCancel() public {
         totalVoteAmountValue = memberVoteAmount = 100;
         firstVotes = 96;
         secondVotes = 4;
@@ -581,22 +581,22 @@ contract MintTest {
         (uint256 voteReward, uint256 boostReward) = mint.mintGovReward(address(token), 1, 1, address(this));
         require(voteReward == 450 && boostReward == 0, "governance settlement pays the vote share");
         require(mint.mintProposalReward(address(token), 1, 1, address(this)) == 864, "qualifying proposal can mint");
-        require(mint.totalRewardBurned(address(token)) == 0, "minting leaves the boost pool reserved");
+        require(mint.totalRewardCancelled(address(token)) == 0, "minting leaves the boost pool reserved");
 
-        mint.burnProposalReward(address(token), 1, 2);
-        require(mint.totalRewardBurned(address(token)) == 36, "only the proposal share is burned");
+        mint.cancelProposalReward(address(token), 1, 2);
+        require(mint.totalRewardCancelled(address(token)) == 36, "only the proposal share is cancelled");
         require(mint.reservedAvailable(address(token)) == 450, "boost pool remains reserved");
         require(mint.rewardAvailable(address(token)) == availableBefore + 36, "only the proposal share is available");
 
         vm.prank(address(0xCAFE));
-        mint.burnUnusedBoostReward(address(token), 1);
-        require(token.totalSupply() == 2314, "burn releases a reservation");
+        mint.cancelUnusedBoostReward(address(token), 1);
+        require(token.totalSupply() == 2314, "cancellation releases a reservation");
 
         vm.recordLogs();
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
         require(vm.getRecordedLogs().length == 0, "retry emits no events");
-        require(mint.totalRewardBurned(address(token)) == 486, "boost pool released once");
-        require(mint.rewardAvailable(address(token)) == availableBefore + 486, "both burns restore capacity");
+        require(mint.totalRewardCancelled(address(token)) == 486, "boost pool released once");
+        require(mint.rewardAvailable(address(token)) == availableBefore + 486, "both cancellations restore capacity");
         require(mint.totalRewardReserved(address(token)) == reservedBefore, "original reserves unchanged");
     }
 }

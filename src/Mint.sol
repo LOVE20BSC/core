@@ -8,13 +8,13 @@ import {ILaunch} from "./interfaces/ILaunch.sol";
 import {IPhase} from "./interfaces/IPhase.sol";
 import {IMemberNFT} from "./interfaces/IMemberNFT.sol";
 import {ILOVE20Token} from "./interfaces/ILOVE20Token.sol";
-import {IMint, BurnReason, ProposalRewardStatus} from "./interfaces/IMint.sol";
+import {IMint, CancelReason, ProposalRewardStatus} from "./interfaces/IMint.sol";
 
 contract Mint is IMint {
     uint256 private constant PRECISION = 1e18;
     uint256 private constant VOTE_POOL_DIVISOR = 2;
 
-    struct ProposalBurnState {
+    struct ProposalCancellationState {
         uint256 voteAmount;
         uint256 amount;
     }
@@ -31,22 +31,22 @@ contract Mint is IMint {
     mapping(address => uint256) internal _totalRewardReserved;
     // tokenAddress => cumulative reward minted across rounds
     mapping(address => uint256) internal _totalRewardMinted;
-    // tokenAddress => cumulative reward burned across rounds
-    mapping(address => uint256) internal _totalRewardBurned;
+    // tokenAddress => cumulative reward cancelled across rounds
+    mapping(address => uint256) internal _totalRewardCancelled;
 
     // tokenAddress => round => governance reward pool
     mapping(address => mapping(uint256 => uint256)) internal _govReward;
     // tokenAddress => round => proposal reward pool
     mapping(address => mapping(uint256 => uint256)) internal _proposalReward;
-    // tokenAddress => round => whether the unused boost pool has been burned
-    mapping(address => mapping(uint256 => bool)) internal _unusedBoostRewardBurned;
+    // tokenAddress => round => whether the unused boost pool has been cancelled
+    mapping(address => mapping(uint256 => bool)) internal _unusedBoostRewardCancelled;
     // tokenAddress => round => whether the reward pools have been reserved
     mapping(address => mapping(uint256 => bool)) internal _isRewardReserved;
 
     // tokenAddress => round => proposalId => reward settlement status
     mapping(address => mapping(uint256 => mapping(uint256 => ProposalRewardStatus))) internal _proposalRewardStatus;
-    // tokenAddress => round => votes and floored shares processed by proposal burns
-    mapping(address => mapping(uint256 => ProposalBurnState)) internal _proposalBurnProgress;
+    // tokenAddress => round => votes and floored shares processed by proposal cancellations
+    mapping(address => mapping(uint256 => ProposalCancellationState)) internal _proposalCancellationProgress;
     // tokenAddress => round => memberId => whether the governance reward is settled
     mapping(address => mapping(uint256 => mapping(uint256 => bool))) internal _govMinted;
 
@@ -70,8 +70,8 @@ contract Mint is IMint {
         return _totalRewardMinted[tokenAddress];
     }
 
-    function totalRewardBurned(address tokenAddress) external view returns (uint256) {
-        return _totalRewardBurned[tokenAddress];
+    function totalRewardCancelled(address tokenAddress) external view returns (uint256) {
+        return _totalRewardCancelled[tokenAddress];
     }
 
     function govReward(address tokenAddress, uint256 round) external view returns (uint256) {
@@ -135,16 +135,16 @@ contract Mint is IMint {
         });
     }
 
-    function burnUnusedBoostReward(address tokenAddress, uint256 round) external {
+    function cancelUnusedBoostReward(address tokenAddress, uint256 round) external {
         _checkSettlementRound(tokenAddress, round);
 
         uint256 govRewardAmount = _govReward[tokenAddress][round];
-        if (govRewardAmount == 0 || _unusedBoostRewardBurned[tokenAddress][round]) return;
+        if (govRewardAmount == 0 || _unusedBoostRewardCancelled[tokenAddress][round]) return;
         if (IVote(VOTE_ADDRESS).totalVoterBoost(tokenAddress, round) != 0) return;
 
-        _unusedBoostRewardBurned[tokenAddress][round] = true;
+        _unusedBoostRewardCancelled[tokenAddress][round] = true;
         uint256 boostPoolAmount = govRewardAmount - (govRewardAmount / VOTE_POOL_DIVISOR);
-        _burnCancelledPool(tokenAddress, round, boostPoolAmount, BurnReason.BoostPoolCancelled);
+        _cancelRewardPool(tokenAddress, round, boostPoolAmount, CancelReason.BoostPoolCancelled);
     }
 
     function _checkSettlementRound(address tokenAddress, uint256 round) private view {
@@ -157,49 +157,49 @@ contract Mint is IMint {
         }
     }
 
-    function burnProposalReward(
+    function cancelProposalReward(
         address tokenAddress,
         uint256 round,
         uint256 proposalId
     ) external {
-        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Burned) return;
+        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Cancelled) return;
 
         ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
         if (votes.voteAmount == 0 || votes.qualified) return;
 
         uint256 pool = _proposalReward[tokenAddress][round];
         uint256 amount = _proposalRewardAmountByVotes(pool, votes);
-        _proposalRewardStatus[tokenAddress][round][proposalId] = ProposalRewardStatus.Burned;
+        _proposalRewardStatus[tokenAddress][round][proposalId] = ProposalRewardStatus.Cancelled;
 
-        ProposalBurnState storage progress = _proposalBurnProgress[tokenAddress][round];
+        ProposalCancellationState storage progress = _proposalCancellationProgress[tokenAddress][round];
         progress.voteAmount += votes.voteAmount;
         progress.amount += amount;
-        _totalRewardBurned[tokenAddress] += amount;
+        _totalRewardCancelled[tokenAddress] += amount;
 
-        emit ProposalRewardBurned({
+        emit ProposalRewardCancelled({
             tokenAddress: tokenAddress,
             round: round,
             proposalId: proposalId,
             amount: amount,
-            totalRewardBurned: _totalRewardBurned[tokenAddress]
+            totalRewardCancelled: _totalRewardCancelled[tokenAddress]
         });
 
         // Load-bearing: Counting each below-threshold proposal once makes equality proof that only rounding dust remains.
         if (progress.voteAmount == votes.totalVoteAmount) {
-            _burnCancelledPool(tokenAddress, round, pool - progress.amount, BurnReason.ProposalPoolCancelled);
+            _cancelRewardPool(tokenAddress, round, pool - progress.amount, CancelReason.ProposalPoolCancelled);
         }
     }
 
-    function _burnCancelledPool(address tokenAddress, uint256 round, uint256 amount, BurnReason reason) private {
+    function _cancelRewardPool(address tokenAddress, uint256 round, uint256 amount, CancelReason reason) private {
         if (amount == 0) return;
-        _totalRewardBurned[tokenAddress] += amount;
+        _totalRewardCancelled[tokenAddress] += amount;
         // slither-disable-next-line reentrancy-events
         // forge-lint: disable-next-item(reentrancy-events)
-        emit RewardBurned({
+        emit RewardCancelled({
             tokenAddress: tokenAddress,
             round: round,
             amount: amount,
-            totalRewardBurned: _totalRewardBurned[tokenAddress],
+            totalRewardCancelled: _totalRewardCancelled[tokenAddress],
             reason: reason
         });
     }
@@ -226,8 +226,8 @@ contract Mint is IMint {
             revert ZeroRecipientAddress();
         }
 
-        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Burned) {
-            revert ProposalRewardAlreadyBurned(tokenAddress, round, proposalId);
+        if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Cancelled) {
+            revert ProposalRewardAlreadyCancelled(tokenAddress, round, proposalId);
         }
 
         {
@@ -310,7 +310,7 @@ contract Mint is IMint {
 
         status = _proposalRewardStatus[tokenAddress][round][proposalId];
         ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
-        if (status == ProposalRewardStatus.Burned || votes.qualified) {
+        if (status == ProposalRewardStatus.Cancelled || votes.qualified) {
             amount = _proposalRewardAmountByVotes(_proposalReward[tokenAddress][round], votes);
         }
     }
@@ -388,7 +388,7 @@ contract Mint is IMint {
     }
 
     function reservedAvailable(address tokenAddress) public view returns (uint256) {
-        return _totalRewardReserved[tokenAddress] - _totalRewardMinted[tokenAddress] - _totalRewardBurned[tokenAddress];
+        return _totalRewardReserved[tokenAddress] - _totalRewardMinted[tokenAddress] - _totalRewardCancelled[tokenAddress];
     }
 
     function _checkProposalRewardSettlement(

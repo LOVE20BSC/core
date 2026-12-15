@@ -3,7 +3,7 @@ pragma solidity =0.8.37;
 
 import {Mint} from "../src/Mint.sol";
 import {LOVE20Token} from "../src/LOVE20Token.sol";
-import {IMintErrors, BurnReason} from "../src/interfaces/IMint.sol";
+import {IMintErrors, CancelReason} from "../src/interfaces/IMint.sol";
 import {ISubmitErrors, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
@@ -62,20 +62,20 @@ contract MintEventsTest {
         uint256 totalRewardMinted
     );
 
-    event ProposalRewardBurned(
+    event ProposalRewardCancelled(
         address indexed tokenAddress,
         uint256 indexed round,
         uint256 indexed proposalId,
         uint256 amount,
-        uint256 totalRewardBurned
+        uint256 totalRewardCancelled
     );
 
-    event RewardBurned(
+    event RewardCancelled(
         address indexed tokenAddress,
         uint256 indexed round,
         uint256 amount,
-        uint256 totalRewardBurned,
-        BurnReason reason
+        uint256 totalRewardCancelled,
+        CancelReason reason
     );
 
     event LaunchCountAdded(
@@ -317,54 +317,54 @@ contract MintEventsTest {
         assertEq(token.balanceOf(TARGET), settled, "tokens held by the recipient");
     }
 
-    function testEvent_ProposalRewardBurnedEmitsExactShareAndCumulativeTotal() public {
+    function testEvent_ProposalRewardCancelledEmitsExactShareAndCumulativeTotal() public {
         zeroBoost = true;
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
         uint256 amount = 99000 * 40 / 1000;
 
         vm.expectEmit(true, true, true, true, address(mint));
-        emit ProposalRewardBurned({
+        emit ProposalRewardCancelled({
             tokenAddress: address(token),
             round: 1,
             proposalId: 3,
             amount: amount,
-            totalRewardBurned: 49500 + amount
+            totalRewardCancelled: 49500 + amount
         });
         vm.prank(TARGET);
-        mint.burnProposalReward(address(token), 1, 3);
-        assertEq(mint.totalRewardBurned(address(token)), 49500 + amount, "shared burn ledger");
+        mint.cancelProposalReward(address(token), 1, 3);
+        assertEq(mint.totalRewardCancelled(address(token)), 49500 + amount, "shared cancel ledger");
     }
 
-    function testEvent_BurnUnusedBoostRewardEmitsExactRelease() public {
+    function testEvent_CancelUnusedBoostRewardEmitsExactRelease() public {
         zeroBoost = true;
         vm.expectEmit(true, true, false, true, address(mint));
-        emit RewardBurned({
+        emit RewardCancelled({
             tokenAddress: address(token),
             round: 1,
             amount: 49500,
-            totalRewardBurned: 49500,
-            reason: BurnReason.BoostPoolCancelled
+            totalRewardCancelled: 49500,
+            reason: CancelReason.BoostPoolCancelled
         });
-        mint.burnUnusedBoostReward(address(token), 1);
+        mint.cancelUnusedBoostReward(address(token), 1);
     }
 
-    /// @notice Each burn event carries the total folded from both event types across rounds.
-    function testEvent_BurnEventsShareTheCumulativeTotal() public {
+    /// @notice Each cancel event carries the total folded from both event types across rounds.
+    function testEvent_CancelEventsShareTheCumulativeTotal() public {
         zeroBoost = true;
         vm.recordLogs();
         for (uint256 round = 1; round <= 2; ++round) {
             currentPhaseValue = round;
             mint.reserveRoundReward(address(token), round);
             currentPhaseValue = round + 1;
-            mint.burnProposalReward(address(token), round, 3);
-            mint.burnUnusedBoostReward(address(token), round);
-            mint.burnProposalReward(address(token), round, 3);
+            mint.cancelProposalReward(address(token), round, 3);
+            mint.cancelUnusedBoostReward(address(token), round);
+            mint.cancelProposalReward(address(token), round, 3);
         }
 
         MintVm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 boostTopic = keccak256("RewardBurned(address,uint256,uint256,uint256,uint8)");
-        bytes32 proposalTopic = keccak256("ProposalRewardBurned(address,uint256,uint256,uint256,uint256)");
-        uint256 foldedBurned;
+        bytes32 boostTopic = keccak256("RewardCancelled(address,uint256,uint256,uint256,uint8)");
+        bytes32 proposalTopic = keccak256("ProposalRewardCancelled(address,uint256,uint256,uint256,uint256)");
+        uint256 foldedCancelled;
         uint256 count;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter != address(mint)) continue;
@@ -372,12 +372,12 @@ contract MintEventsTest {
             if (topic != boostTopic && topic != proposalTopic) continue;
             require(topic == (count % 2 == 0 ? proposalTopic : boostTopic), "events follow call order");
             (uint256 amount, uint256 cumulative) = abi.decode(logs[i].data, (uint256, uint256));
-            foldedBurned += amount;
-            assertEq(cumulative, foldedBurned, "every event carries the post-state total");
+            foldedCancelled += amount;
+            assertEq(cumulative, foldedCancelled, "every event carries the post-state total");
             ++count;
         }
-        assertEq(count, 4, "one boost burn and one proposal burn per round");
-        assertEq(foldedBurned, mint.totalRewardBurned(address(token)), "the folded total matches the ledger");
+        assertEq(count, 4, "one boost cancel and one proposal cancel per round");
+        assertEq(foldedCancelled, mint.totalRewardCancelled(address(token)), "the folded total matches the ledger");
     }
 
     /// @notice 两个 `Minted` 事件共享 `totalRewardMinted`：逐条日志的后置值等于跨事件折叠

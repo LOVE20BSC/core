@@ -1487,9 +1487,9 @@ contract MintRealIntegrationTest {
         assertEq(r4Votes, VOTE_AMOUNT_MEMBER2, "Round 4 must have 60 votes");
     }
 
-    // ==================== Test 6: Burn Unminted Proposal Reward ====================
+    // ==================== Test 6: Destroy Minted Proposal Reward ====================
 
-    struct BurnUnmintedTestData {
+    struct DestroyMintedTestData {
         uint256 round1;
         uint256 proposalId1;
         uint256 proposalId2;
@@ -1497,21 +1497,21 @@ contract MintRealIntegrationTest {
         address proposalExecutor2;
     }
 
-    /// @notice Test 6: Executor burns its unminted proposal reward after the round ends
+    /// @notice Test 6: Executor destroys its minted proposal reward after the round ends
     /// @dev Verifies burn settlement, availability restoration, and cross-proposal isolation
-    function testRealIntegration_BurnUnmintedProposalReward() public {
+    function testRealIntegration_DestroyMintedProposalReward() public {
         vm.roll(block.number + BLOCKS_PAST_ROUND0);
 
-        BurnUnmintedTestData memory data;
+        DestroyMintedTestData memory data;
         data.round1 = phase.currentPhase();
 
-        _setupBurnUnmintedStakes();
-        _setupBurnUnmintedProposals(data);
+        _setupDestroyMintedStakes();
+        _setupDestroyMintedProposals(data);
         uint256 destroyedShare = _settleThenDestroyProposal(data);
         _verifySiblingProposalUnaffected(data, destroyedShare);
     }
 
-    function _setupBurnUnmintedStakes() internal {
+    function _setupDestroyMintedStakes() internal {
         vm.prank(distributor);
         token.transfer(member1, TOKEN_TRANSFER_AMOUNT);
         vm.prank(distributor);
@@ -1535,7 +1535,7 @@ contract MintRealIntegrationTest {
         vm.stopPrank();
     }
 
-    function _setupBurnUnmintedProposals(BurnUnmintedTestData memory data) internal {
+    function _setupDestroyMintedProposals(DestroyMintedTestData memory data) internal {
         data.proposalExecutor1 = address(0xB001);
         data.proposalExecutor2 = address(0xB002);
 
@@ -1580,7 +1580,7 @@ contract MintRealIntegrationTest {
         vote.vote(address(token), 2, proposalIds, voteAmounts, new bytes[](0));
     }
 
-    function _settleThenDestroyProposal(BurnUnmintedTestData memory data) internal returns (uint256 settled) {
+    function _settleThenDestroyProposal(DestroyMintedTestData memory data) internal returns (uint256 settled) {
         vm.roll(block.number + BLOCKS_PER_ROUND);
         assertEq(phase.currentPhase(), data.round1 + 1, "Round must advance");
 
@@ -1610,10 +1610,8 @@ contract MintRealIntegrationTest {
         );
         assertEq(settled, expected, "Settlement must match math model");
 
-        // No protocol path burns an unallocatable reward (ADR-004): the Executor never receives
-        // those tokens. Burning a settled reward here only probes the Mint ledger — supply returns
-        // to where it started and the share goes back to `rewardAvailable`, the same budget effect
-        // the settle-by-burn path this replaced had.
+        // No protocol path sends an unallocatable reward to the Executor (ADR-004). This check burns
+        // an already-minted reward to confirm supply changes while Mint continues to count it as minted.
         uint256 availableAfterSettle = mint.rewardAvailable(address(token));
         vm.prank(data.proposalExecutor1);
         token.burn(settled);
@@ -1638,7 +1636,7 @@ contract MintRealIntegrationTest {
         mint.mintProposalReward(address(token), data.round1, data.proposalId1, data.proposalExecutor1);
     }
 
-    function _verifySiblingProposalUnaffected(BurnUnmintedTestData memory data, uint256 destroyedShare) internal {
+    function _verifySiblingProposalUnaffected(DestroyMintedTestData memory data, uint256 destroyedShare) internal {
         uint256 expectedSibling = _calculateExpectedProposalReward(
             mint.proposalReward(address(token), data.round1),
             vote.voteAmountByProposalId(address(token), data.round1, data.proposalId2),
@@ -1652,7 +1650,7 @@ contract MintRealIntegrationTest {
         assertEq(token.balanceOf(data.proposalExecutor2) - balanceBefore, expectedSibling, "Sibling exact transfer");
 
         // The destroyed proposal settled before its tokens were burned, so its share stays in the
-        // minted ledger: the reservation is released through `totalRewardMinted`, not `totalRewardBurned`.
+        // minted ledger: the reservation is released through `totalRewardMinted`, not `totalRewardCancelled`.
         assertEq(mint.totalRewardMinted(address(token)), destroyedShare + expectedSibling, "Minted ledger");
         assertEq(
             mint.reservedAvailable(address(token)),

@@ -17,14 +17,14 @@ MAX_SUPPLY = token.MAX_SUPPLY()
 currentSupply = token.totalSupply()
 totalRewardReserved = 已预留的激励总额
 totalRewardMinted = 已铸造的激励总额
-totalRewardBurned = 已销毁的激励总额
+totalRewardCancelled = 已取消的激励总额
 ```
 
 ## 2. 可用激励计算
 
 ### 2.1 预留可用额
 ```
-reservedAvailable = totalRewardReserved - totalRewardMinted - totalRewardBurned
+reservedAvailable = totalRewardReserved - totalRewardMinted - totalRewardCancelled
 ```
 
 ### 2.2 总可用激励
@@ -94,12 +94,12 @@ theoreticalBoost = (boostPoolAmount × memberBoost) / totalBoost
 boostReward = theoreticalBoost
 ```
 
-Mint 侧不设输出倍数上限，也不产生 `burnReward`：加速池按理论份额全额铸出。反资本约束改由 Stake 的加速质押入口按单人本金上限校验，不在本合约内截断。
+Mint 侧不设输出倍数上限：加速池按理论份额全额铸出。反资本约束改由 Stake 的加速质押入口按单人本金上限校验，不在本合约内截断。
 
 **池取消规则**:
-- 如果 `totalBoost == 0`，则 `boostPoolAmount` 全部销毁：
+- 如果 `totalBoost == 0`，轮次结束后任何人都可调用 `cancelUnusedBoostReward` 取消整个加速池的预留：
   ```
-  totalRewardBurned += boostPoolAmount
+  totalRewardCancelled += boostPoolAmount
   ```
 
 ### 4.5 成员总激励
@@ -161,7 +161,7 @@ MAX_SUPPLY = 1,000,000
 currentSupply = 50,000
 totalRewardReserved = 0
 totalRewardMinted = 0
-totalRewardBurned = 0
+totalRewardCancelled = 0
 ```
 
 **计算**:
@@ -230,7 +230,7 @@ proposal3: 446 >= 24 → 合格 ✓
 ```
 proposal1Reward = (95,000 × 24) / 480 = 4,750
 proposal2Reward = 0
-proposal2Burned = (95,000 × 10) / 480 = 1,979
+proposal2Cancelled = (95,000 × 10) / 480 = 1,979
 proposal3Reward = (95,000 × 446) / 480 = 88,270
 remainingReserve = 1
 ```
@@ -267,9 +267,9 @@ boostReward2 = theoreticalBoost2 = 5,000
 totalReward2 = 45,000 + 5,000 = 50,000
 ```
 
-**总销毁**:
+**总取消**:
 ```
-totalBurned = 0
+totalCancelled = 0
 ```
 
 ### 场景 4: 池取消
@@ -278,15 +278,15 @@ totalBurned = 0
 当 `totalBoost == 0` 时：
 ```
 boostPoolCancelled = boostPoolAmount
-totalRewardBurned += boostPoolAmount
+totalRewardCancelled += boostPoolAmount
 所有成员: boostReward = 0
 ```
 
 #### 4.2 提案池取消
-所有有票提案均未达标时，逐项调用 `burnProposalReward`。最后一笔释放本提案的份额和取整尾差：
+所有有票提案均未达标时，逐项调用 `cancelProposalReward`。最后一笔释放本提案的份额和取整尾差：
 ```
 lastRelease = proposalRewardAmount - previouslyReleasedProposalShares
-totalRewardBurned += lastRelease
+totalRewardCancelled += lastRelease
 所有提案: proposalReward = 0
 ```
 
@@ -364,7 +364,7 @@ _proposalMinted[tokenAddress][round][proposalId] = true
 - Boost 理论值: `theoreticalBoost = (boostPoolAmount × memberBoost) / totalBoost`
 
 ### 8.3 精度损失（Dust）
-各项份额向下取整后的尾差一般继续预留。全轮有票提案均未达标时，最后一笔逐项销毁一并释放提案池尾差。
+各项份额向下取整后的尾差一般继续预留。全轮有票提案均未达标时，最后一笔逐项取消一并释放提案池尾差。
 
 ```
 取整尾差 = 池总额 − 已结算份额 − 已处理的未达标份额

@@ -37,8 +37,8 @@ contract MintInvariantTest {
     mapping(uint256 => mapping(uint256 => uint256)) private _proposalVotes; // round => proposalId => votes
     mapping(uint256 => mapping(uint256 => uint256)) private _memberVotes; // round => memberId => votes
     mapping(uint256 => mapping(uint256 => bool)) private _proposalVoted; // round => proposalId
-    mapping(uint256 => mapping(uint256 => bool)) private _proposalBurned; // round => proposalId
-    mapping(uint256 => bool) private _boostBurned; // round
+    mapping(uint256 => mapping(uint256 => bool)) private _proposalCancelled; // round => proposalId
+    mapping(uint256 => bool) private _boostCancelled; // round
     mapping(uint256 => uint256[]) private _votedIds; // round => proposalIds
     mapping(uint256 => uint256) private _totalBoost; // round => boost shares
     mapping(uint256 => mapping(uint256 => uint256)) private _memberBoost; // round => memberId => boost shares
@@ -105,10 +105,10 @@ contract MintInvariantTest {
         currentRound += steps;
     }
 
-    function burnBoost(uint256 round) public {
+    function cancelBoost(uint256 round) public {
         round = bound(round, 1, MAX_ROUNDS);
-        try mint.burnUnusedBoostReward(address(token), round) {
-            if (_totalBoost[round] == 0) _boostBurned[round] = true;
+        try mint.cancelUnusedBoostReward(address(token), round) {
+            if (_totalBoost[round] == 0) _boostCancelled[round] = true;
         } catch {}
     }
 
@@ -124,13 +124,13 @@ contract MintInvariantTest {
         try mint.mintProposalReward(address(token), round, proposalId, address(this)) {} catch {}
     }
 
-    function burnProposal(uint256 round, uint256 proposalId) public {
+    function cancelProposal(uint256 round, uint256 proposalId) public {
         round = bound(round, 1, MAX_ROUNDS);
         proposalId = bound(proposalId, 1, MAX_PROPOSALS);
-        try mint.burnProposalReward(address(token), round, proposalId) {
+        try mint.cancelProposalReward(address(token), round, proposalId) {
             uint256 votes = _proposalVotes[round][proposalId];
             uint256 minVotes = Math.mulDiv(_totalVotes[round], PROPOSAL_MIN_VOTE_RATIO, PRECISION, Math.Rounding.Ceil);
-            if (round < currentRound && votes > 0 && votes < minVotes) _proposalBurned[round][proposalId] = true;
+            if (round < currentRound && votes > 0 && votes < minVotes) _proposalCancelled[round][proposalId] = true;
         } catch {}
     }
 
@@ -149,11 +149,11 @@ contract MintInvariantTest {
     // ============ Invariants: reservation and issuance ============
 
     /// @notice The reservation always covers everything that has left it.
-    function invariant_ReservedCoversMintedAndBurned() public view {
+    function invariant_ReservedCoversMintedAndCancelled() public view {
         uint256 reserved = mint.totalRewardReserved(address(token));
         uint256 minted = mint.totalRewardMinted(address(token));
-        uint256 burned = mint.totalRewardBurned(address(token));
-        assert(reserved >= minted + burned);
+        uint256 cancelled = mint.totalRewardCancelled(address(token));
+        assert(reserved >= minted + cancelled);
     }
 
     /// @notice Untouched reservation never exceeds the unminted supply, i.e. `rewardAvailable`
@@ -173,27 +173,27 @@ contract MintInvariantTest {
         assert(mint.totalRewardReserved(address(token)) == expected);
     }
 
-    /// @notice Burned reserves equal the cancelled boost pools and processed proposal shares.
-    function invariant_BurnedEqualsSumOfReleasedReserves() public view {
+    /// @notice Cancelled reserves equal the cancelled boost pools and processed proposal shares.
+    function invariant_CancelledEqualsSumOfReleasedReserves() public view {
         uint256 expected;
         for (uint256 round = 1; round <= MAX_ROUNDS; round++) {
             if (_totalVotes[round] == 0) continue;
             uint256 govReward = mint.govReward(address(token), round);
             uint256 proposalReward = mint.proposalReward(address(token), round);
-            if (_boostBurned[round]) {
+            if (_boostCancelled[round]) {
                 expected += govReward - (govReward / VOTE_POOL_DIVISOR);
             }
-            uint256 burnedVotes;
-            uint256 burnedAmount;
+            uint256 cancelledVotes;
+            uint256 cancelledAmount;
             for (uint256 proposalId = 1; proposalId <= MAX_PROPOSALS; proposalId++) {
-                if (!_proposalBurned[round][proposalId]) continue;
+                if (!_proposalCancelled[round][proposalId]) continue;
                 uint256 votes = _proposalVotes[round][proposalId];
-                burnedVotes += votes;
-                burnedAmount += Math.mulDiv(proposalReward, votes, _totalVotes[round]);
+                cancelledVotes += votes;
+                cancelledAmount += Math.mulDiv(proposalReward, votes, _totalVotes[round]);
             }
-            expected += burnedVotes == _totalVotes[round] ? proposalReward : burnedAmount;
+            expected += cancelledVotes == _totalVotes[round] ? proposalReward : cancelledAmount;
         }
-        assert(mint.totalRewardBurned(address(token)) == expected);
+        assert(mint.totalRewardCancelled(address(token)) == expected);
     }
 
     /// @notice `minted` is exactly the sum of the settled entries, recomputed from the frozen pools.
@@ -260,7 +260,7 @@ contract MintInvariantTest {
     /// @notice No boost reward may be paid for a round whose boost pool was cancelled.
     function invariant_CancelledBoostPoolPaysNothing() public view {
         for (uint256 round = 1; round <= MAX_ROUNDS; round++) {
-            if (!_boostBurned[round]) continue;
+            if (!_boostCancelled[round]) continue;
             for (uint256 memberId = 1; memberId <= MAX_MEMBERS; memberId++) {
                 (, uint256 boostReward,) = mint.govRewardByMemberId(address(token), round, memberId);
                 assert(boostReward == 0);
@@ -268,7 +268,7 @@ contract MintInvariantTest {
         }
     }
 
-    /// @notice Every mintable or burned share uses the round's full vote weight.
+    /// @notice Every mintable or cancelled share uses the round's full vote weight.
     function invariant_ProposalRewardsMatchRoundVoteShares() public view {
         for (uint256 round = 1; round <= MAX_ROUNDS; round++) {
             uint256 minVoteAmount =
@@ -278,12 +278,12 @@ contract MintInvariantTest {
             for (uint256 i = 0; i < proposalIds.length; i++) {
                 uint256 proposalId = proposalIds[i];
                 uint256 votes = _proposalVotes[round][proposalId];
-                bool burned = _proposalBurned[round][proposalId];
-                uint256 expected = votes >= minVoteAmount || burned ? Math.mulDiv(pool, votes, _totalVotes[round]) : 0;
+                bool cancelled = _proposalCancelled[round][proposalId];
+                uint256 expected = votes >= minVoteAmount || cancelled ? Math.mulDiv(pool, votes, _totalVotes[round]) : 0;
                 (uint256 amount, ProposalRewardStatus status) =
                     mint.proposalRewardSettlement(address(token), round, proposalId);
                 assert(amount == expected);
-                assert((status == ProposalRewardStatus.Burned) == burned);
+                assert((status == ProposalRewardStatus.Cancelled) == cancelled);
             }
         }
     }
@@ -316,27 +316,27 @@ contract MintInvariantTest {
     // describe. These example-based witnesses pin one concrete path per branch, so the suite can
     // never silently degrade into "all invariants pass because nothing happened".
 
-    /// @notice Without voter boost snapshots, the burn releases exactly the boost half.
+    /// @notice Without voter boost snapshots, the cancellation releases exactly the boost half.
     function test_boostPoolIsCancelledWhenNoVoterHasBoost() public {
         castVotesWithoutBoost(0x0000_0100_0000_0200_0000_0300_0000_0400);
         require(_totalVotes[currentRound] > 0, "votes must be present");
 
         advanceRound(1);
         uint256 round = currentRound - 1;
-        burnBoost(round);
+        cancelBoost(round);
 
         uint256 govReward = mint.govReward(address(token), round);
         require(govReward > 0, "gov pool frozen");
 
         // Cancelled amount is the ceil half of the governance pool; the vote half stays payable.
         require(
-            mint.totalRewardBurned(address(token)) == govReward - (govReward / VOTE_POOL_DIVISOR),
+            mint.totalRewardCancelled(address(token)) == govReward - (govReward / VOTE_POOL_DIVISOR),
             "boost half cancelled"
         );
-        invariant_BurnedEqualsSumOfReleasedReserves();
+        invariant_CancelledEqualsSumOfReleasedReserves();
     }
 
-    /// @notice When no proposal qualifies, burning each share releases the entire proposal pool.
+    /// @notice When no proposal qualifies, cancelling each share releases the entire proposal pool.
     function test_proposalPoolIsReleasedAfterEveryBelowThresholdShareIsProcessed() public {
         castThinVotes();
         uint256 votedRound = currentRound;
@@ -349,33 +349,33 @@ contract MintInvariantTest {
         require(govReward > 0 && proposalReward > 0, "both pools frozen");
 
         for (uint256 proposalId = 1; proposalId <= MAX_PROPOSALS; proposalId++) {
-            burnProposal(votedRound, proposalId);
+            cancelProposal(votedRound, proposalId);
         }
-        require(mint.totalRewardBurned(address(token)) == proposalReward, "only the proposal pool is released");
+        require(mint.totalRewardCancelled(address(token)) == proposalReward, "only the proposal pool is released");
 
-        burnBoost(votedRound);
+        cancelBoost(votedRound);
         require(
-            mint.totalRewardBurned(address(token))
+            mint.totalRewardCancelled(address(token))
                 == (govReward - (govReward / VOTE_POOL_DIVISOR)) + proposalReward,
-            "both cancelled pools burned"
+            "both cancelled pools cancelled"
         );
-        invariant_BurnedEqualsSumOfReleasedReserves();
+        invariant_CancelledEqualsSumOfReleasedReserves();
         invariant_ProposalRewardsMatchRoundVoteShares();
     }
 
-    /// @notice The unused boost burn rejects the current round and round zero.
-    function test_boostBurnRejectsTheRoundInProgress() public {
+    /// @notice The unused boost cancel rejects the current round and round zero.
+    function test_boostCancelRejectsTheRoundInProgress() public {
         uint256 round = currentRound;
         (bool ok, bytes memory reason) =
-            address(mint).call(abi.encodeCall(mint.burnUnusedBoostReward, (address(token), round)));
-        require(!ok, "boost burn must reject the round in progress");
+            address(mint).call(abi.encodeCall(mint.cancelUnusedBoostReward, (address(token), round)));
+        require(!ok, "boost cancel must reject the round in progress");
         require(
             bytes4(reason) == IMintErrors.RoundNotEnded.selector, "expected RoundNotEnded"
         );
-        require(mint.totalRewardBurned(address(token)) == 0, "round is still open");
+        require(mint.totalRewardCancelled(address(token)) == 0, "round is still open");
 
-        (ok, reason) = address(mint).call(abi.encodeCall(mint.burnUnusedBoostReward, (address(token), 0)));
-        require(!ok && bytes4(reason) == IMintErrors.RoundNotEnded.selector, "boost burn must reject round zero");
+        (ok, reason) = address(mint).call(abi.encodeCall(mint.cancelUnusedBoostReward, (address(token), 0)));
+        require(!ok && bytes4(reason) == IMintErrors.RoundNotEnded.selector, "boost cancel must reject round zero");
     }
 
     /// @notice A settled round cannot be settled twice, and its pool is not re-frozen.

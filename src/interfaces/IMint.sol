@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.37;
 
-enum BurnReason {
+enum CancelReason {
     BoostPoolCancelled,
     ProposalPoolCancelled
 }
@@ -9,7 +9,7 @@ enum BurnReason {
 enum ProposalRewardStatus {
     Unsettled,
     Minted,
-    Burned
+    Cancelled
 }
 
 interface IMintEvents {
@@ -36,19 +36,19 @@ interface IMintEvents {
         uint256 amount,
         uint256 totalRewardMinted
     );
-    event ProposalRewardBurned(
+    event ProposalRewardCancelled(
         address indexed tokenAddress,
         uint256 indexed round,
         uint256 indexed proposalId,
         uint256 amount,
-        uint256 totalRewardBurned
+        uint256 totalRewardCancelled
     );
-    event RewardBurned(
+    event RewardCancelled(
         address indexed tokenAddress,
         uint256 indexed round,
         uint256 amount,
-        uint256 totalRewardBurned,
-        BurnReason reason
+        uint256 totalRewardCancelled,
+        CancelReason reason
     );
 }
 
@@ -70,7 +70,7 @@ interface IMintErrors {
         uint256 round,
         uint256 proposalId
     );
-    error ProposalRewardAlreadyBurned(
+    error ProposalRewardAlreadyCancelled(
         address tokenAddress,
         uint256 round,
         uint256 proposalId
@@ -124,8 +124,8 @@ interface IMint is IMintEvents, IMintErrors {
     function ROUND_REWARD_GOV_RATIO() external view returns (uint256);
     function ROUND_REWARD_PROPOSAL_RATIO() external view returns (uint256);
     function reserveRoundReward(address tokenAddress, uint256 round) external;
-    function burnUnusedBoostReward(address tokenAddress, uint256 round) external;
-    function burnProposalReward(
+    function cancelUnusedBoostReward(address tokenAddress, uint256 round) external;
+    function cancelProposalReward(
         address tokenAddress,
         uint256 round,
         uint256 proposalId
@@ -151,7 +151,7 @@ interface IMint is IMintEvents, IMintErrors {
         );
     function totalRewardReserved(address tokenAddress) external view returns (uint256);
     function totalRewardMinted(address tokenAddress) external view returns (uint256);
-    function totalRewardBurned(address tokenAddress) external view returns (uint256);
+    function totalRewardCancelled(address tokenAddress) external view returns (uint256);
     function govReward(address tokenAddress, uint256 round) external view returns (uint256);
     function proposalReward(address tokenAddress, uint256 round) external view returns (uint256);
     function proposalRewardSettlement(address tokenAddress, uint256 round, uint256 proposalId)
