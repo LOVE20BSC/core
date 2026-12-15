@@ -13,11 +13,11 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 contract Submit is ISubmit {
     using Pagination for uint256[];
 
-    uint256 private constant SUBMIT_ROUND_LIMIT = 1000;
+    uint256 private constant SUBMIT_ROUND_LIMIT = 200;
     uint256 private constant PRECISION = 1e18;
     uint256 private constant PROPOSAL_ID_TO_INDEX_OFFSET = 1;
 
-    uint256 public constant MAX_TITLE_LENGTH = 1024;
+    uint256 public constant MAX_TITLE_LENGTH = 256;
     uint256 public constant MAX_DETAILS_LENGTH = 1024;
     uint256 public constant MAX_CREATION_DATA_BYTES = 16 * 1024;
 

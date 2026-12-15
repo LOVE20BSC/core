@@ -1397,38 +1397,38 @@ contract SubmitTest {
 
         // These submissions represent separate transactions in the same round.
         vm.pauseGasMetering();
-        for (uint256 memberId = 1; memberId <= 1000; memberId++) {
+        for (uint256 memberId = 1; memberId <= 200; memberId++) {
             memberNFT.setOwner(memberId, address(this));
             stake.setGovPower(TOKEN, memberId, 100);
             submit.submitNewProposal(TOKEN, memberId, body, "");
         }
         vm.resumeGasMetering();
 
-        memberNFT.setOwner(1001, address(this));
-        stake.setGovPower(TOKEN, 1001, 100);
-        require(submit.canSubmit(TOKEN, 1001), "vote threshold still met");
-        vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 1000));
-        submit.submitNewProposal(TOKEN, 1001, body, "");
-        vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 1000));
-        submit.submit(TOKEN, 1001, oldProposalId, "");
+        memberNFT.setOwner(201, address(this));
+        stake.setGovPower(TOKEN, 201, 100);
+        require(submit.canSubmit(TOKEN, 201), "vote threshold still met");
+        vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 200));
+        submit.submitNewProposal(TOKEN, 201, body, "");
+        vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 200));
+        submit.submit(TOKEN, 201, oldProposalId, "");
 
         (, uint256 count) = submit.submitInfos(TOKEN, 2, 0, 0, false);
-        require(count == 1000, "round limit");
+        require(count == 200, "round limit");
         (, count) = submit.proposalIds(TOKEN, 0, 0, false);
-        require(count == 1001, "failed creation rolled back");
-        (, count) = submit.proposalIdsByAuthor(TOKEN, 1001, 0, 0, false);
+        require(count == 201, "failed creation rolled back");
+        (, count) = submit.proposalIdsByAuthor(TOKEN, 201, 0, 0, false);
         require(count == 0, "failed author index rolled back");
-        require(submit.proposalIdBySubmitterId(TOKEN, 2, 1001) == 0, "failed submission consumed no member slot");
+        require(submit.proposalIdBySubmitterId(TOKEN, 2, 201) == 0, "failed submission consumed no member slot");
         require(!submit.isSubmitted(TOKEN, 2, oldProposalId), "old proposal not submitted");
 
         stake.setTotalGovPower(TOKEN2, 1000);
-        stake.setGovPower(TOKEN2, 1001, 100);
-        require(submit.submitNewProposal(TOKEN2, 1001, body, "") == 1, "other token independent");
+        stake.setGovPower(TOKEN2, 201, 100);
+        require(submit.submitNewProposal(TOKEN2, 201, body, "") == 1, "other token independent");
 
         vm.roll(300);
-        submit.submit(TOKEN, 1001, oldProposalId, "");
+        submit.submit(TOKEN, 201, oldProposalId, "");
         require(submit.isSubmitted(TOKEN, 3, oldProposalId), "old proposal accepted next round");
-        require(submit.submitNewProposal(TOKEN, 1, body, "") == 1002, "new proposal accepted beyond history of 1000");
+        require(submit.submitNewProposal(TOKEN, 1, body, "") == 202, "new proposal accepted beyond history of 200");
     }
 
     function testThresholdBoundaries() external {
@@ -1541,16 +1541,18 @@ contract SubmitTest {
 
     function testProposalMetadataBounds() external {
         ProposalBody memory body = ProposalBody({
-            title: _repeat("T", 1025),
+            title: _repeat("T", 257),
             details: "",
             executor: address(0x1),
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
         _expectSubmitRevert(
-            body, abi.encodeWithSelector(ISubmitErrors.TitleTooLong.selector, 1025, 1024), "title bound"
+            body, abi.encodeWithSelector(ISubmitErrors.TitleTooLong.selector, 257, 256), "title bound"
         );
 
+        body.title = _repeat("T", 256);
+        require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "256-byte title accepted");
         body.title = "ok";
         body.details = _repeat("D", 1025);
         _expectSubmitRevert(
@@ -1593,7 +1595,7 @@ contract SubmitTest {
 
     function testProposalMetadataAcceptsExactBounds() external {
         ProposalBody memory body = ProposalBody({
-            title: _repeat("T", 1024),
+            title: _repeat("T", 256),
             details: _repeat("D", 1024),
             executor: address(0x1),
             executorMode: ExecutorMode.NoCallback,

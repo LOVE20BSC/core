@@ -6,7 +6,7 @@ Submit 保存 Proposal 及其每轮推举记录。Proposal 创建后长期存在
 
 Proposal 按社区 Token 隔离，ID 在每个社区内从 1 单调递增。创建者是 MemberNFT `memberId`。创建时记录的 ID、作者、创建区块、内容和 Executor 不因后续推举而改变；创建轮作为独立元数据记录。
 
-Proposal 正文包含非空标题、可空详情、非零 Executor、Executor 模式及创建数据。标题和详情各不得超过 1024 字节，创建数据不得超过 16 KiB。Callback 模式的 Executor 必须是合约；NoCallback 模式允许普通地址。创建后正文、Executor 和模式不可修改。
+Proposal 正文包含非空标题、可空详情、非零 Executor、Executor 模式及创建数据。标题不得超过 256 字节，详情不得超过 1024 字节，创建数据不得超过 16 KiB。Callback 模式的 Executor 必须是合约；NoCallback 模式允许普通地址。创建后正文、Executor 和模式不可修改。
 
 Executor 定义提案业务。它是该提案激励的唯一铸造授权地址；Callback 模式还可接收创建、推举和投票回调。显式销毁等业务可由专用 Executor 实现，不以零地址作为特殊命令。
 
@@ -21,7 +21,7 @@ memberGovPower >= requiredGovPower
 
 社区总治理权为零时不能推举。门槛比例由构造参数固定，取值范围为 `0 < SUBMIT_MIN_RATIO <= 1e18`。
 
-每个成员每社区每轮最多推举一个 Proposal；每个 Proposal 每社区每轮最多被推举一次；每社区每轮最多 1,000 次推举。该限制作用于成功推举记录，跨轮及跨社区独立计算。新提案创建并推举会消耗同一名额。
+每个成员每社区每轮最多推举一个 Proposal；每个 Proposal 每社区每轮最多被推举一次；每社区每轮最多 200 次推举。该限制作用于成功推举记录，跨轮及跨社区独立计算。新提案创建并推举会消耗同一名额。
 
 该社区当轮第一次成功推举会调用 Phase `sync`。若 Phase 本轮已同步，调用无操作，推举仍成功；同步或 Executor 回调失败则整笔创建/推举回滚。
 
