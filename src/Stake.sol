@@ -430,17 +430,7 @@ contract Stake is IStake {
         uint256 mergeAfter = lastMajorStakeRound[tokenAddress][sourceMemberId] + source.promisedWaitingPhases;
         if (round <= mergeAfter) revert MergeWaitingPeriodNotElapsed(round, mergeAfter);
 
-        bool targetHadPosition = target.liquidityShares != 0 || target.boostShares != 0;
-
         MergedStake memory merged = _mergeIntoTarget(tokenAddress, round, sourceMemberId, targetMemberId);
-
-        if (merged.boostShares > 0 && targetHadPosition) {
-            uint256 targetBoostShares = _memberStake[tokenAddress][targetMemberId].boostShares;
-            (, uint256 targetCap) = _boostStakeBaseAndMemberCap(tokenAddress, round, targetMemberId);
-            if (targetBoostShares > targetCap) {
-                revert BoostCapExceeded(tokenAddress, targetMemberId, targetBoostShares, targetCap);
-            }
-        }
 
         emit StakesMerged({
             tokenAddress: tokenAddress,

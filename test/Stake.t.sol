@@ -3646,7 +3646,7 @@ contract StakeTest {
         require(totalUsedBefore == totalUsedAfter, "merge preserves the aggregate");
     }
 
-    function testMergeWithBoostRevertsWhenTargetIsAboveCap() external {
+    function testMergeWithBoostSucceedsWhenTargetIsAboveCap() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
         stakeAsOwner(owner2, memberId2, 1000e18, 1000e18, 10);
 
@@ -3663,30 +3663,13 @@ contract StakeTest {
 
         childToken.burn(childToken.totalSupply() / 2);
 
-        uint256 round = phase.currentPhase();
-        uint256 govPowerAfter = stake.govPower(address(childToken), round, memberId1)
-            + stake.govPower(address(childToken), round, memberId2);
-        uint256 principal = stake.liquidityTokenAmount(address(childToken));
-        uint256 baseCap = ((principal * childToken.totalSupply()) / childToken.MAX_SUPPLY())
-            * stake.LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR() * BOOST_STAKE_SUPPLY_FACTOR;
-        uint256 allowed = (baseCap * govPowerAfter / stake.totalGovPower(address(childToken), round))
-            * BOOST_STAKE_MULTIPLIER;
-
         phase.setPhase(20);
         vm().prank(owner2);
-        vm().expectRevert(
-            abi.encodeWithSelector(
-                IStakeErrors.BoostCapExceeded.selector,
-                address(childToken),
-                memberId1,
-                cap + 100e18,
-                allowed
-            )
-        );
         stake.mergeStake(address(childToken), memberId2, memberId1);
 
-        (, uint256 usedAfterRevert) = stake.boostStakeCap(address(childToken), memberId1);
-        require(usedAfterRevert == cap, "reverted merge leaves the target unchanged");
+        (uint256 targetCap, uint256 targetUsed) = stake.boostStakeCap(address(childToken), memberId1);
+        require(targetUsed == cap + 100e18, "target received both boosts");
+        require(targetUsed > targetCap, "merged target may exceed its cap");
     }
 
     function testMergeIntoEmptyTargetAllowsOverCapBoost() external {
@@ -3717,7 +3700,7 @@ contract StakeTest {
         stake.stakeBoost(address(childToken), 1, 10, memberId2, type(uint256).max);
     }
 
-    function testMergeWithBoostRevertsWhenTargetHasLiquidityOnly() external {
+    function testMergeWithBoostSucceedsWhenTargetHasLiquidityOnly() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
         stakeAsOwner(owner2, memberId2, 1000e18, 1000e18, 10);
 
@@ -3729,26 +3712,13 @@ contract StakeTest {
 
         childToken.burn(600000e18);
 
-        uint256 round = phase.currentPhase();
-        uint256 govPowerAfter = stake.govPower(address(childToken), round, memberId1)
-            + stake.govPower(address(childToken), round, memberId2);
-        uint256 principal = stake.liquidityTokenAmount(address(childToken));
-        uint256 baseCap = ((principal * childToken.totalSupply()) / childToken.MAX_SUPPLY())
-            * stake.LIQUIDITY_TOKEN_EQUIVALENCE_FACTOR() * BOOST_STAKE_SUPPLY_FACTOR;
-        uint256 allowed = (baseCap * govPowerAfter / stake.totalGovPower(address(childToken), round))
-            * BOOST_STAKE_MULTIPLIER;
-
         phase.setPhase(20);
         vm().prank(owner1);
-        vm().expectRevert(
-            abi.encodeWithSelector(
-                IStakeErrors.BoostCapExceeded.selector, address(childToken), memberId2, cap, allowed
-            )
-        );
         stake.mergeStake(address(childToken), memberId1, memberId2);
 
-        (, uint256 targetUsed) = stake.boostStakeCap(address(childToken), memberId2);
-        require(targetUsed == 0, "reverted merge leaves the target empty");
+        (uint256 targetCap, uint256 targetUsed) = stake.boostStakeCap(address(childToken), memberId2);
+        require(targetUsed == cap, "target received the source boost");
+        require(targetUsed > targetCap, "merged target may exceed its cap");
     }
 
     function testFirstGovPowerRoundRecordsTheStakingRound() external {
