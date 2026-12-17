@@ -468,6 +468,10 @@ contract DeployCore is CheckSnapshot {
         require(launch.MEMBER_NFT_ADDRESS() == addrs.memberNFT, "Launch member NFT mismatch");
         require(launch.ROOT_PARENT_TOKEN_ADDRESS() == rootParent, "Launch root parent mismatch");
         require(launch.FIRST_TOKEN_ADDRESS() == addrs.token, "Launch first token mismatch");
+        require(
+            launch.distributorByTokenAddress(addrs.token) == addrs.airdropDistributor,
+            "Launch first token distributor mismatch"
+        );
         require(launch.PAIR_FACTORY_ADDRESS() == config.dexConfig.pairFactory, "Launch pair factory mismatch");
         require(
             launch.LAUNCH_COUNT_THRESHOLD_RATIO() == config.launchCountThresholdRatio,

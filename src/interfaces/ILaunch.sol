@@ -140,4 +140,5 @@ interface ILaunch is ILaunchErrors, ILaunchEvents {
         returns (address[] memory tokenList, uint256 totalCount);
     function tokenAddressBySymbol(string calldata symbol) external view returns (address);
     function parentToken(address tokenAddress) external view returns (address);
+    function distributorByTokenAddress(address tokenAddress) external view returns (address);
 }

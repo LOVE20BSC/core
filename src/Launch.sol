@@ -46,6 +46,8 @@ contract Launch is ILaunch {
     mapping(address => address[]) internal _childTokens;
     // distributor => creation-ordered tokens whose first supply was minted to the distributor
     mapping(address => address[]) internal _tokensByDistributor;
+    // tokenAddress => distributor whose first supply was minted to the distributor
+    mapping(address => address) internal _distributorByTokenAddress;
 
     // tokenAddress => memberId => available integer launch count
     mapping(address => mapping(uint256 => uint256)) internal _remainingLaunchCount;
@@ -230,6 +232,10 @@ contract Launch is ILaunch {
         return _parentTokenByTokenAddress[tokenAddress];
     }
 
+    function distributorByTokenAddress(address tokenAddress) external view returns (address) {
+        return _distributorByTokenAddress[tokenAddress];
+    }
+
     function _createToken(address parentTokenAddress, string memory name, string memory symbol, address distributor)
         internal
         returns (address tokenAddress)
@@ -258,6 +264,7 @@ contract Launch is ILaunch {
         _tokenAddressBySymbol[symbol] = tokenAddress;
         _childTokens[parentTokenAddress].push(tokenAddress);
         _tokensByDistributor[distributor].push(tokenAddress);
+        _distributorByTokenAddress[tokenAddress] = distributor;
     }
 
     /// @dev Load-bearing: called only after every launch ledger is written, so a factory that calls

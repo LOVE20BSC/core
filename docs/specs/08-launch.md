@@ -6,7 +6,7 @@ Launch 创建并登记 Core Token，维护按社区 Token 隔离的子币发射�
 
 Launch 构造时创建唯一首币。首币父币是部署配置的根父币，首币不消耗成员发射次数。首币及后续子币各自拥有固定、不可更改的父币关系；普通子币只能以已登记 LOVE20 Token 为父币。
 
-Launch 登记创建的 Token、父币、符号和首批供应接收方。Token 符号在 Launch 登记范围内唯一。Launch 在每个 Token 创建时创建或复用 Token/父币交易对；Stake 使用该交易对但不负责创建。
+Launch 登记创建的 Token、父币、符号和首批供应接收方，并保留 Token → Distributor 的只读查询。Token 符号在 Launch 登记范围内唯一。Launch 在每个 Token 创建时创建或复用 Token/父币交易对；Stake 使用该交易对但不负责创建。
 
 ## 发射次数
 
@@ -41,7 +41,7 @@ Token 创建时将 `LAUNCH_AMOUNT` 初始供应铸给 Distributor；`0 < LAUNCH_
 
 ## 查询与接口
 
-Launch 可查询首币、任意登记 Token 的父币关系、Token 是否登记、各成员剩余发射次数、社区累计已产生次数及按集合分页的 Token/子币列表。查询次序、分页参数、事件和错误 ABI 见 [`ILaunch.sol`](../../src/interfaces/ILaunch.sol)；Token 标准接口与专属供应行为见 [`ILOVE20Token.sol`](../../src/interfaces/ILOVE20Token.sol)。
+Launch 可查询首币、任意登记 Token 的父币与 Distributor 关系、Token 是否登记、各成员剩余发射次数、社区累计已产生次数，及按集合分页的 Token、子币列表和按 Distributor 分组的 Token 列表。未登记 Token 的单值查询返回零地址。查询次序、分页参数、事件和错误 ABI 见 [`ILaunch.sol`](../../src/interfaces/ILaunch.sol)；Token 标准接口与专属供应行为见 [`ILOVE20Token.sol`](../../src/interfaces/ILOVE20Token.sol)。
 
 ## 验收
 

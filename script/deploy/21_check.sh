@@ -283,6 +283,9 @@ verify_value "tokenAddressBySymbol" "$LOVE20_TOKEN_ADDRESS" "$ACTUAL_SYMBOL_TOKE
 ACTUAL_FIRST_PARENT=$(cast call "$LAUNCH_ADDRESS" "parentToken(address)(address)" "$LOVE20_TOKEN_ADDRESS" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
 verify_value "first token parent" "$ROUTER_WETH" "$ACTUAL_FIRST_PARENT" || ((FAILED+=1))
 
+ACTUAL_FIRST_DISTRIBUTOR=$(cast call "$LAUNCH_ADDRESS" "distributorByTokenAddress(address)(address)" "$LOVE20_TOKEN_ADDRESS" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
+verify_value "first token distributor" "$AIRDROP_DISTRIBUTOR_ADDRESS" "$ACTUAL_FIRST_DISTRIBUTOR" || ((FAILED+=1))
+
 ACTUAL_FIRST_PAIR=$(cast call "$FACTORY_ADDRESS" "getPair(address,address)(address)" "$LOVE20_TOKEN_ADDRESS" "$ROUTER_WETH" --rpc-url "$RPC_URL" 2>/dev/null || echo "ERROR")
 if [[ "$ACTUAL_FIRST_PAIR" == "ERROR" || "$ACTUAL_FIRST_PAIR" == "0x0000000000000000000000000000000000000000" ]]; then
     echo -e "  ${RED}✗${NC} first token pair missing (${ACTUAL_FIRST_PAIR})"

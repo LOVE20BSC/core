@@ -75,6 +75,7 @@ contract CallbackDistributor {
     uint256 public observedLaunchCount;
     uint256 public observedBalance;
     uint256 public observedDistributorTotal;
+    address public observedTokenDistributor;
 
     function setRejectNextCall(bool value) external {
         rejectNextCall = value;
@@ -100,6 +101,7 @@ contract CallbackDistributor {
             observedLaunchCount = probe.remainingLaunchCount(parentTokenAddress, launcherMemberId);
             observedBalance = IERC20(tokenAddress).balanceOf(address(this));
             (, observedDistributorTotal) = probe.tokensByDistributor(address(this), 0, 0, false);
+            observedTokenDistributor = probe.distributorByTokenAddress(tokenAddress);
         }
         callCount += 1;
     }
@@ -274,6 +276,7 @@ contract LaunchTest {
         // 登记账本：首币已登记且父币为根父币
         require(launch.isLOVE20Token(address(firstToken)), "first token registered");
         require(launch.parentToken(address(firstToken)) == ROOT, "first token parent");
+        require(launch.distributorByTokenAddress(address(firstToken)) == address(this), "first token distributor");
         require(launch.tokenAddressBySymbol("LOVE") == address(firstToken), "first token symbol ledger");
         (address[] memory list, uint256 total) = launch.tokens(0, 10, false);
         require(total == 1 && list.length == 1 && list[0] == address(firstToken), "tokens list");
@@ -422,6 +425,7 @@ contract LaunchTest {
         FakeToken fake = new FakeToken(ROOT, "LOVE");
         require(!launch.isLOVE20Token(address(fake)), "fake token");
         require(launch.parentToken(address(fake)) == address(0), "fake parent ledger");
+        require(launch.distributorByTokenAddress(address(fake)) == address(0), "fake distributor ledger");
         require(!launch.isLOVE20Token(EOA), "eoa");
         require(!launch.isLOVE20Token(address(0)), "zero address");
         require(!launch.isLOVE20Token(address(member)), "unrelated contract");
@@ -435,6 +439,8 @@ contract LaunchTest {
         require(launch.remainingLaunchCount(address(firstToken), 999) == 0, "unknown member");
         require(launch.tokenAddressBySymbol("ZZZ") == address(0), "unknown symbol");
         require(launch.parentToken(address(0)) == address(0), "zero parent");
+        require(launch.distributorByTokenAddress(address(0)) == address(0), "zero distributor");
+        require(launch.distributorByTokenAddress(EOA) == address(0), "unknown token distributor");
         (address[] memory list, uint256 total) = launch.childTokens(EOA, 0, 10, false);
         require(total == 0 && list.length == 0, "unknown parent children");
     }
@@ -523,6 +529,7 @@ contract LaunchTest {
 
         require(launch.isLOVE20Token(tokenAddress), "registered");
         require(launch.parentToken(tokenAddress) == address(firstToken), "parent ledger");
+        require(launch.distributorByTokenAddress(tokenAddress) == SUB_DISTRIBUTOR, "distributor ledger");
         require(launch.tokenAddressBySymbol("AAA") == tokenAddress, "symbol ledger");
         require(launch.remainingLaunchCount(address(firstToken), aliceMemberId) == 1, "count consumed");
         require(launch.remainingLaunchCount(address(firstToken), bobMemberId) == 0, "other member untouched");
@@ -1668,6 +1675,19 @@ contract LaunchTest {
         require(all[1] == subA && all[2] == subB && all[3] == eoaA && all[4] == subC, "global creation order");
     }
 
+    function testDistributorByTokenAddressTracksLaunchDistributors() public {
+        _grantCount(address(firstToken), aliceMemberId, 3);
+        address subA = _launchOkWithDistributor(alice, "AAA", address(firstToken), aliceMemberId, SUB_DISTRIBUTOR);
+        address subB = _launchOkWithDistributor(alice, "BBB", address(firstToken), aliceMemberId, EOA);
+        address subC =
+            _launchOkWithDistributor(alice, "CCC", address(firstToken), aliceMemberId, address(distributor));
+
+        require(launch.distributorByTokenAddress(subA) == SUB_DISTRIBUTOR, "sub A distributor");
+        require(launch.distributorByTokenAddress(subB) == EOA, "sub B distributor");
+        require(launch.distributorByTokenAddress(subC) == address(distributor), "sub C distributor");
+        require(launch.parentToken(subA) == address(firstToken), "parent lookup unaffected");
+    }
+
     function testTokensByDistributorCallbackObservesIndex() public {
         _grantCount(address(firstToken), aliceMemberId, 2);
         distributor.setProbe(launch);
@@ -1688,9 +1708,13 @@ contract LaunchTest {
 
         // 回调发生时，新索引已经与其余发射账本同批写入
         require(distributor.observedDistributorTotal() == 1, "distributor index visible before callback");
+        require(
+            distributor.observedTokenDistributor() == address(distributor), "token distributor visible before callback"
+        );
 
         (address[] memory list, uint256 total) = launch.tokensByDistributor(address(distributor), 0, 10, false);
         require(total == 1 && list.length == 1 && list[0] == tokenAddress, "callback token indexed");
+        require(launch.distributorByTokenAddress(tokenAddress) == address(distributor), "callback token distributor");
     }
 
     // ============ Helpers ============

@@ -436,7 +436,8 @@ def main():
                 "FIRST_TOKEN_ADDRESS()(address)": "LOVE20_TOKEN_ADDRESS", "PAIR_FACTORY_ADDRESS()(address)": "FACTORY_ADDRESS",
                 "isLOVE20Token(address)(bool)": "true",
                 "tokenAddressBySymbol(string)(address)": "LOVE20_TOKEN_ADDRESS",
-                "parentToken(address)(address)": "WETH_ADDRESS"})
+                "parentToken(address)(address)": "WETH_ADDRESS",
+                "distributorByTokenAddress(address)(address)": "AIRDROP_DISTRIBUTOR_ADDRESS"})
         calls[env["FACTORY_ADDRESS"].lower() + "/getPair(address,address)(address)"] = "0x" + "77" * 20
         getters("MINT", {key + "()(uint256)": value for key, value in {
             "PROPOSAL_REWARD_MIN_VOTE_RATIO": "PROPOSAL_REWARD_MIN_VOTE_RATIO", "ROUND_REWARD_GOV_RATIO": "ROUND_REWARD_GOV_RATIO",
