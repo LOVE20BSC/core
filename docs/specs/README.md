@@ -29,4 +29,8 @@
 | `Launch`、`LOVE20Token` | [Launch / LOVE20Token](08-launch.md) |
 | `AirdropDistributor` | [AirdropDistributor](09-airdrop-distributor.md) |
 
-接口声明位于 [`src/interfaces/`](../../src/interfaces/)。模块规格链接对应测试套件；测试通过记录关联代码提交或 CI 运行。第三方 DEX 兼容要求见 [Compatibility 规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。跨仓部署与发布证据见 [Matt-Gov 组织验收](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/acceptance.md)。首币历史份额来源见[公共公平发射说明](https://github.com/LOVE20BSC/docs/blob/main/core/fair-launch.md)。
+## 核对实现
+
+- [合约接口](../../src/interfaces/)列出函数、事件和错误的声明。[测试目录](../../test/)包含各模块的测试用例，运行方法见[仓库首页](../../README.md)。
+- 外部依赖的兼容要求见[兼容性规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。部署和发布时需要核对的证据见[跨仓库验收标准](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/acceptance.md)。
+- 首币的历史份额来源见[首币公平发射说明](https://github.com/LOVE20BSC/docs/blob/main/core/fair-launch.md)。
