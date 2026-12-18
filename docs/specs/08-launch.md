@@ -23,7 +23,7 @@ threshold = ceil((MAX_SUPPLY - totalSupplyBeforeMint) * LAUNCH_COUNT_THRESHOLD_R
 newCount = min(floor(launchCreditAfterMint / threshold), MAX_LAUNCH_COUNT - issuedLaunchCount)
 ```
 
-达到社区发射次数上限后不再累积新的 Launch credit，已有未转换 credit 保留；次数上限按每个父币社区独立计算。治理激励铸造后供应空间不足以计算正门槛时，不增加发射次数。
+按铸造前供应量算出的门槛为零时，本次不累积发射额度，也不增加发射次数。达到社区发射次数上限后，停止累积新额度，保留已有的未转换额度。
 
 ## 子币发射
 
