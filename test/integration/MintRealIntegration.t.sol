@@ -30,7 +30,7 @@ interface TestVm {
 
 /// @title MintRealIntegration - Real contract integration tests with mathematical model verification
 /// @notice Tests Mint with actual Phase/Vote/Submit/Stake/Launch contracts
-/// @dev All reward calculations are verified against independent mathematical models defined in TEST_MATH_MODEL.md
+/// @dev The full-flow and cross-round examples are verified against TEST_MATH_MODEL.md
 contract MintRealIntegrationTest {
     TestVm constant vm = TestVm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -766,8 +766,14 @@ contract MintRealIntegrationTest {
         );
 
         // ========== Step 3: Members vote ==========
-        uint256 expectedGovPool = mint.rewardAvailable(address(token)) * ROUND_REWARD_GOV_RATIO / 1e18;
+        assertEq(token.MAX_SUPPLY(), 1000000, "Fixture max supply");
+        assertEq(token.totalSupply(), 50000, "Fixture current supply");
+        assertEq(mint.reservedAvailable(address(token)), 0, "No rewards reserved before first vote");
+        uint256 expectedAvailable = token.MAX_SUPPLY() - token.totalSupply();
+        uint256 expectedGovPool = expectedAvailable * ROUND_REWARD_GOV_RATIO / 1e18;
+        uint256 expectedProposalPool = expectedAvailable * ROUND_REWARD_PROPOSAL_RATIO / 1e18;
         _voteInRound(0, proposalId, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
+        assertEq(vote.totalVoterBoost(address(token), phase.currentPhase()), 0, "Fixture has no voter boost");
 
         // ========== Step 4: Advance to next round ==========
         uint256 currentRound = phase.currentPhase();
@@ -780,7 +786,8 @@ contract MintRealIntegrationTest {
         _verifyGovRewardsWithMathModel(currentRound, expectedGovPool);
 
         // ========== Step 6: Verify proposal rewards ==========
-        _verifyProposalRewards(currentRound, proposalId, proposalExecutor);
+        assertEq(mint.proposalReward(address(token), currentRound), expectedProposalPool, "Proposal pool frozen at first vote");
+        _verifyProposalRewards(currentRound, proposalId, proposalExecutor, expectedProposalPool);
     }
 
     /// @notice Verify governance rewards against independent mathematical model
@@ -815,7 +822,7 @@ contract MintRealIntegrationTest {
             mint.govRewardByMemberId(address(token), currentRound, 2);
 
         if (data.totalBoost == 0) {
-            _verifyRewardsWithoutBoost(data);
+            _verifyRewardsWithoutBoost(expectedGovPool, data);
         } else {
             _verifyRewardsWithBoost(expectedGovPool, data);
         }
@@ -827,21 +834,23 @@ contract MintRealIntegrationTest {
         );
     }
 
-    function _verifyRewardsWithoutBoost(GovRewardData memory data) internal pure {
+    function _verifyRewardsWithoutBoost(uint256 expectedGovPool, GovRewardData memory data) internal pure {
         // Verify boost rewards are 0 when no boost exists
         assertEq(data.actualBoostReward1, 0, "Member1 boost reward must be 0 when totalBoost is 0");
         assertEq(data.actualBoostReward2, 0, "Member2 boost reward must be 0 when totalBoost is 0");
 
-        // Debug: Check actual vote counts
         assertEq(data.member1Votes, VOTE_AMOUNT_MEMBER1, "Member1 should have 100 votes");
         assertEq(data.member2Votes, VOTE_AMOUNT_MEMBER2, "Member2 should have 60 votes");
         assertEq(data.totalVoteAmount, VOTE_AMOUNT_MEMBER1 + VOTE_AMOUNT_MEMBER2, "Total should be 160 votes");
 
-        // Verify voting ratio (100:60 = 5:3) for vote rewards only
-        uint256 crossProduct1 = data.actualVoteReward1 * 3;
-        uint256 crossProduct2 = data.actualVoteReward2 * 5;
-        uint256 diff = crossProduct1 > crossProduct2 ? crossProduct1 - crossProduct2 : crossProduct2 - crossProduct1;
-        assertTrue(diff <= 1, "Vote rewards must match 5:3 ratio within 1 wei rounding error");
+        uint256 expectedVoteReward1 = _calculateExpectedVoteReward(
+            expectedGovPool, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER1 + VOTE_AMOUNT_MEMBER2
+        );
+        uint256 expectedVoteReward2 = _calculateExpectedVoteReward(
+            expectedGovPool, VOTE_AMOUNT_MEMBER2, VOTE_AMOUNT_MEMBER1 + VOTE_AMOUNT_MEMBER2
+        );
+        assertEq(data.actualVoteReward1, expectedVoteReward1, "Member1 vote reward must match math model");
+        assertEq(data.actualVoteReward2, expectedVoteReward2, "Member2 vote reward must match math model");
     }
 
     function _verifyRewardsWithBoost(uint256 govRewardAmount, GovRewardData memory data) internal pure {
@@ -890,9 +899,11 @@ contract MintRealIntegrationTest {
     }
 
     /// @notice Verify proposal rewards
-    function _verifyProposalRewards(uint256 currentRound, uint256 proposalId, address proposalExecutor) internal {
+    function _verifyProposalRewards(
+        uint256 currentRound, uint256 proposalId, address proposalExecutor, uint256 expectedReward
+    ) internal {
         (uint256 proposalAmount,) = mint.proposalRewardSettlement(address(token), currentRound, proposalId);
-        assertTrue(proposalAmount > 0, "Proposal should have rewards");
+        assertEq(proposalAmount, expectedReward, "Proposal reward must match math model");
 
         uint256 targetBalanceBefore = token.balanceOf(proposalExecutor);
         vm.prank(proposalExecutor);
@@ -1038,9 +1049,7 @@ contract MintRealIntegrationTest {
         assertTrue(actualTotal1 > actualTotal2, "Member1 must get more total rewards (100 > 60 votes)");
     }
 
-    // ==================== Test 3: Proposal Threshold Boundaries ====================
-
-    struct ThresholdTestData {
+    struct CrossRoundProposalData {
         uint256 testRound;
         uint256 round2;
         uint256 proposalId1;
@@ -1049,11 +1058,13 @@ contract MintRealIntegrationTest {
         address proposalExecutor1;
         address proposalExecutor2;
         address proposalExecutor3;
+        uint256 expectedGovPoolRound1;
+        uint256 expectedProposalPoolRound1;
+        uint256 expectedProposalPoolRound2;
     }
 
-    /// @notice Test 3: 5% threshold boundaries with exact mathematical verification
-    /// @dev Tests <5%, =5%, and >5% scenarios with independent calculations
-    function testRealIntegration_ProposalThresholdBoundaries() public {
+    /// @notice Test 3: Proposal eligibility and exact rewards across two rounds
+    function testRealIntegration_ProposalRewardsAcrossRounds() public {
         vm.roll(block.number + BLOCKS_PAST_ROUND0);
 
         // Setup: Different stake amounts for precise vote control
@@ -1079,28 +1090,43 @@ contract MintRealIntegrationTest {
         stake.stakeLiquidity(address(token), member2StakeAmount, member2StakeAmount,
                             PROMISED_WAITING_PHASES, 2, type(uint256).max);
 
-        ThresholdTestData memory data;
+        CrossRoundProposalData memory data;
         data.testRound = phase.currentPhase();
 
-        // Submit 3 proposals in the same round
-        data.proposalExecutor1 = address(0x5001); // Will get exactly 5%
-        data.proposalExecutor2 = address(0x5002); // Will get < 5%
-        data.proposalExecutor3 = address(0x5003); // Will get > 5%
+        data.proposalExecutor1 = address(0x5001);
+        data.proposalExecutor2 = address(0x5002);
+        data.proposalExecutor3 = address(0x5003);
+        uint256 expectedAvailable = token.MAX_SUPPLY() - token.totalSupply();
+        assertEq(expectedAvailable, 950000, "Fixture initial supply headroom");
+        assertEq(mint.reservedAvailable(address(token)), 0, "No rewards reserved before first vote");
+        data.expectedGovPoolRound1 = expectedAvailable * ROUND_REWARD_GOV_RATIO / 1e18;
+        data.expectedProposalPoolRound1 = expectedAvailable * ROUND_REWARD_PROPOSAL_RATIO / 1e18;
+        data.expectedProposalPoolRound2 =
+            (expectedAvailable - data.expectedGovPoolRound1 - data.expectedProposalPoolRound1)
+            * ROUND_REWARD_PROPOSAL_RATIO / 1e18;
 
         _setupProposalsAndVotesRound1(data);
+        assertEq(mint.govReward(address(token), data.testRound), data.expectedGovPoolRound1, "Round 1 governance pool");
+        assertEq(mint.proposalReward(address(token), data.testRound), data.expectedProposalPoolRound1, "Round 1 proposal pool");
+        assertEq(
+            mint.reservedAvailable(address(token)),
+            data.expectedGovPoolRound1 + data.expectedProposalPoolRound1,
+            "Round 1 pools remain reserved before round 2"
+        );
         _setupProposalsAndVotesRound2(data);
+        assertEq(mint.proposalReward(address(token), data.round2), data.expectedProposalPoolRound2, "Round 2 proposal pool");
         _verifyRound1Eligibility(data);
         _verifyRound2Eligibility(data);
         _verifyAndClaimRewards(data);
     }
 
-    function _setupProposalsAndVotesRound1(ThresholdTestData memory data) internal {
+    function _setupProposalsAndVotesRound1(CrossRoundProposalData memory data) internal {
         vm.prank(member1);
         data.proposalId1 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
-                title: "Proposal 1 - exactly 5%",
-                details: "Boundary test",
+                title: "Proposal 1 - 24 of 34 votes",
+                details: "Round 1 eligible proposal",
                 executor: data.proposalExecutor1,
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
@@ -1112,8 +1138,8 @@ contract MintRealIntegrationTest {
         data.proposalId2 = submit.submitNewProposal(
             address(token), 2,
             ProposalBody({
-                title: "Proposal 2 - below 5%",
-                details: "Should NOT be eligible",
+                title: "Proposal 2 - 10 of 34 votes",
+                details: "Round 1 eligible proposal",
                 executor: data.proposalExecutor2,
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
@@ -1141,7 +1167,7 @@ contract MintRealIntegrationTest {
         vote.vote(address(token), 2, proposalIdsRound1, amounts2Round1, new bytes[](0));
     }
 
-    function _setupProposalsAndVotesRound2(ThresholdTestData memory data) internal {
+    function _setupProposalsAndVotesRound2(CrossRoundProposalData memory data) internal {
         // Note: Cannot submit proposal3 in the same round - Submit contract allows only one proposal per member per round
         // So we advance to next round for proposal3
         vm.roll(block.number + BLOCKS_PER_ROUND);
@@ -1151,8 +1177,8 @@ contract MintRealIntegrationTest {
         data.proposalId3 = submit.submitNewProposal(
             address(token), 1,
             ProposalBody({
-                title: "Proposal 3 - above 5%",
-                details: "Should be eligible",
+                title: "Proposal 3 - 446 of 446 votes",
+                details: "Round 2 eligible proposal",
                 executor: data.proposalExecutor3,
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
@@ -1180,7 +1206,7 @@ contract MintRealIntegrationTest {
         vm.roll(block.number + BLOCKS_PER_ROUND);
     }
 
-    function _verifyRound1Eligibility(ThresholdTestData memory data) internal view {
+    function _verifyRound1Eligibility(CrossRoundProposalData memory data) internal view {
         // Verify vote counts for round 1
         uint256 totalVoteAmountR1 = vote.totalVoteAmount(address(token), data.testRound);
         assertEq(totalVoteAmountR1, 34, "Total votes round 1 must be 34 (12+12+5+5)");
@@ -1202,7 +1228,7 @@ contract MintRealIntegrationTest {
                    "Proposal 2 with 10/34 (29.41%) must be eligible");
     }
 
-    function _verifyRound2Eligibility(ThresholdTestData memory data) internal view {
+    function _verifyRound2Eligibility(CrossRoundProposalData memory data) internal view {
         // Verify vote counts for round 2
         uint256 totalVoteAmountR2 = vote.totalVoteAmount(address(token), data.round2);
         assertEq(totalVoteAmountR2, 446, "Total votes round 2 must be 446 (83+363)");
@@ -1219,41 +1245,19 @@ contract MintRealIntegrationTest {
                    "Proposal 3 with 446/446 (100%) must be eligible");
     }
 
-    function _verifyAndClaimRewards(ThresholdTestData memory data) internal {
-        vm.prank(data.proposalExecutor1);
-        uint256 claimed1 = mint.mintProposalReward(address(token), data.testRound, data.proposalId1, data.proposalExecutor1);
-
-        // Verify rewards with mathematical model for round 1
-        uint256 totalVoteAmountR1 = vote.totalVoteAmount(address(token), data.testRound);
-        assertEq(totalVoteAmountR1, 34, "Total votes round 1");
-
-        (uint256 reward1,) = mint.proposalRewardSettlement(address(token), data.testRound, data.proposalId1);
-        (uint256 reward2,) = mint.proposalRewardSettlement(address(token), data.testRound, data.proposalId2);
-
-        // Verify rewards exist
-        assertTrue(reward1 > 0, "Proposal 1 must have reward");
-        assertTrue(reward2 > 0, "Proposal 2 must have reward");
-
-        // Verify reward1 > reward2 (24 votes > 10 votes)
-        assertTrue(reward1 > reward2, "Proposal 1 (24 votes) must have more reward than Proposal 2 (10 votes)");
-
-        // Verify claims for round 1 - proposal 1 already claimed earlier
-        assertEq(claimed1, reward1, "Claimed amount must match stored reward");
-
-        uint256 bal2Before = token.balanceOf(data.proposalExecutor2);
-        vm.prank(data.proposalExecutor2);
-        uint256 claimed2 = mint.mintProposalReward(address(token), data.testRound, data.proposalId2, data.proposalExecutor2);
-        assertEq(token.balanceOf(data.proposalExecutor2) - bal2Before, claimed2, "Executor 2 must receive exact reward");
-        assertEq(claimed2, reward2, "Claimed amount must match stored reward");
-
-        // Verify rewards with mathematical model for round 2
-        (uint256 reward3,) = mint.proposalRewardSettlement(address(token), data.round2, data.proposalId3);
-        assertTrue(reward3 > 0, "Proposal 3 must have reward");
-
-        uint256 bal3Before = token.balanceOf(data.proposalExecutor3);
-        vm.prank(data.proposalExecutor3);
-        uint256 claimed3 = mint.mintProposalReward(address(token), data.round2, data.proposalId3, data.proposalExecutor3);
-        assertEq(token.balanceOf(data.proposalExecutor3) - bal3Before, claimed3, "Executor 3 must receive exact reward");
+    function _verifyAndClaimRewards(CrossRoundProposalData memory data) internal {
+        _verifyProposalRewards(
+            data.testRound, data.proposalId1, data.proposalExecutor1,
+            _calculateExpectedProposalReward(data.expectedProposalPoolRound1, 24, 34)
+        );
+        _verifyProposalRewards(
+            data.testRound, data.proposalId2, data.proposalExecutor2,
+            _calculateExpectedProposalReward(data.expectedProposalPoolRound1, 10, 34)
+        );
+        _verifyProposalRewards(
+            data.round2, data.proposalId3, data.proposalExecutor3,
+            _calculateExpectedProposalReward(data.expectedProposalPoolRound2, 446, 446)
+        );
     }
 
     // ==================== Test 4: Error Scenarios ====================
