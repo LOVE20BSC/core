@@ -6,13 +6,13 @@ Core 为各代币社群提供共同的治理与铸币规则。成员通过流动
 
 | 目标 | 阅读入口 |
 | --- | --- |
-| 参与治理或发射子币 | [Core 参与规则](https://github.com/LOVE20BSC/docs/blob/main/core/index.md) · [提案与投票](https://github.com/LOVE20BSC/docs/blob/main/core/proposal.md) · [术语表](https://github.com/LOVE20BSC/docs/blob/main/GLOSSARY.md) |
-| 理解治理权和铸币机制的设计 | [Core 设计白皮书](docs/whitepaper-core.md) |
-| 从协议流程或合约名查找规则 | [协议模型](docs/specs/00-protocol-model.md) · [开发规格索引](docs/specs/README.md) |
-| 开发提案执行器 | [提案与推举](docs/specs/05-submit.md) · [执行器回调接口](src/interfaces/IProposalExecutor.sol) · [如何开发一种新行动](https://github.com/LOVE20BSC/action/blob/main/docs/developing-an-action.md) |
-| 自定义首批代币的分配方式 | [子币发射](docs/specs/08-launch.md) · [分发方回调接口](src/interfaces/distributor/ILaunchDistributor.sol) · [空投分发规格](docs/specs/09-airdrop-distributor.md) |
+| 参与治理或发射子币 | [Core 参与规则](https://love20bsc.github.io/docs/core/) · [提案与投票](https://love20bsc.github.io/docs/core/proposal.html) · [术语表](https://love20bsc.github.io/docs/GLOSSARY.html) |
+| 理解治理权和铸币机制的设计 | [Core 设计白皮书](https://love20bsc.github.io/core/whitepaper-core.html) |
+| 从协议流程或合约名查找规则 | [协议模型](https://love20bsc.github.io/core/specs/00-protocol-model.html) · [开发规格索引](docs/specs/README.md) |
+| 开发提案执行器 | [提案与推举](https://love20bsc.github.io/core/specs/05-submit.html) · [执行器回调接口](src/interfaces/IProposalExecutor.sol) · [如何开发一种新行动](https://love20bsc.github.io/action/developing-an-action.html) |
+| 自定义首批代币的分配方式 | [子币发射](https://love20bsc.github.io/core/specs/08-launch.html) · [分发方回调接口](src/interfaces/distributor/ILaunchDistributor.sol) · [空投分发规格](https://love20bsc.github.io/core/specs/09-airdrop-distributor.html) |
 | 核对合约实现 | [源码](src/) · [接口](src/interfaces/) · [测试](test/) · [治理流程集成测试](test/integration/MintRealIntegration.t.sol) |
-| 部署和核对合约 | [部署手册](script/deploy/README.md) · [网络配置](script/network/) |
+| 部署和核对合约 | [部署手册](https://love20bsc.github.io/core/deploy/) · [网络配置](script/network/) · [本地开发网络创世空投快照](https://love20bsc.github.io/core/script/network/anvil31337_dev/airdrop.json) |
 
 ## 本地构建与测试
 

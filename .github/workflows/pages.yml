@@ -20,23 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Reject committed private configuration
-        run: |
-          if [ -n "$(git ls-files -- '.account' '**/.account')" ]; then
-            echo "::error::.account must not be tracked by Git"
-            exit 1
-          fi
+          persist-credentials: false
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.8.1
       - run: python3 script/check_network.py
-      - name: Package committed files
-        run: |
-          mkdir _site
-          git archive HEAD | tar -x -C _site
-          find _site -type l -delete
-          touch _site/.nojekyll
       - uses: actions/configure-pages@v5
+      - uses: LOVE20BSC/docs/_tools@main
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

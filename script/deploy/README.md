@@ -158,7 +158,7 @@ cd core
 
 DEX 使用相邻 `dex/` 仓库自部署的官方 Uniswap V2，Factory 的 `feeTo` 与 `feeToSetter` 均为零。地址应来自该仓库同网络的部署及验收结果，不使用旧 PancakeSwap 配置。
 
-`FEE_SETTLEMENT_RATIO` 是单笔手续费结算占 Pair 有效 LP 供应的比例，同时决定触发阈值和单次处理量，不是交易费率。它以 `1e18` 表示 100%；结算单位为 `floor(effectiveSupply × FEE_SETTLEMENT_RATIO / 1e18)`，其中 `effectiveSupply` 是 Pair 的 LP 总供应加上预计下一次 `mint` / `burn` 时铸出的 DEX 协议费 LP。`21_check.sh` 中的 `ACTUAL_FEE_RATIO` 是从链上读取的配置，用于与参数文件比对。部署脚本将配置限制在 `0 < FEE_SETTLEMENT_RATIO <= MAX_FEE_SETTLEMENT_RATIO`，编译期上限为 `2.5e15`（0.25%），示例配置为 `25e14`。这个校验不比较结算比例与 DEX 交易费率。实际处理量、价格影响和结算是否成功还取决于有效供应、Pair 储备、DEX 费率、待结算手续费及双边取整结果。每社区每阶段最多成功结算一次；结算单位为正、待结算手续费足够且 Pair 两侧预计都有非零产出时才会处理。手续费不足一个结算单位或双侧产出条件不满足时，手续费 LP 留在账本中，之后可再次尝试。[Stake 结算规格](../../docs/specs/04-stake.md#手续费结算与销毁)
+`FEE_SETTLEMENT_RATIO` 是单笔手续费结算占 Pair 有效 LP 供应的比例，同时决定触发阈值和单次处理量，不是交易费率。它以 `1e18` 表示 100%；结算单位为 `floor(effectiveSupply × FEE_SETTLEMENT_RATIO / 1e18)`，其中 `effectiveSupply` 是 Pair 的 LP 总供应加上预计下一次 `mint` / `burn` 时铸出的 DEX 协议费 LP。`21_check.sh` 中的 `ACTUAL_FEE_RATIO` 是从链上读取的配置，用于与参数文件比对。部署脚本将配置限制在 `0 < FEE_SETTLEMENT_RATIO <= MAX_FEE_SETTLEMENT_RATIO`，编译期上限为 `2.5e15`（0.25%），示例配置为 `25e14`。这个校验不比较结算比例与 DEX 交易费率。实际处理量、价格影响和结算是否成功还取决于有效供应、Pair 储备、DEX 费率、待结算手续费及双边取整结果。每社区每阶段最多成功结算一次；结算单位为正、待结算手续费足够且 Pair 两侧预计都有非零产出时才会处理。手续费不足一个结算单位或双侧产出条件不满足时，手续费 LP 留在账本中，之后可再次尝试。[Stake 结算规格](../../docs/specs/04-stake.md#池增值与手续费)
 
 ### 分步部署
 

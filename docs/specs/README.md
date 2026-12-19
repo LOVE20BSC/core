@@ -32,5 +32,5 @@
 ## 核对实现
 
 - [合约接口](../../src/interfaces/)列出函数、事件和错误的声明。[测试目录](../../test/)包含各模块的测试用例，运行方法见[仓库首页](../../README.md)。
-- 外部依赖的兼容要求见[兼容性规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。部署和发布时需要核对的证据见[跨仓库验收标准](https://github.com/LOVE20BSC/matt-gov/blob/main/docs/acceptance.md)。
-- 首币的历史份额来源见[首币公平发射说明](https://github.com/LOVE20BSC/docs/blob/main/core/fair-launch.md)。
+- 外部依赖的兼容要求见[兼容性规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。部署参数和校验步骤见[部署手册](../../script/deploy/README.md)。
+- 首币的历史份额来源见[首币公平发射说明](https://love20bsc.github.io/docs/core/fair-launch.html)。
