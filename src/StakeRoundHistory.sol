@@ -53,6 +53,16 @@ library StakeRoundHistory {
         uint256 boostSharesRemoved
     ) internal {
         removeGovPower(self, tokenAddress, round, memberId, govPowerRemoved);
+        recordBoostAbandon(self, tokenAddress, round, memberId, boostSharesRemoved);
+    }
+
+    function recordBoostAbandon(
+        StakeRoundHistoryState storage self,
+        address tokenAddress,
+        uint256 round,
+        uint256 memberId,
+        uint256 boostSharesRemoved
+    ) internal {
         if (boostSharesRemoved > 0) {
             self.boostPowerByMemberId[tokenAddress][memberId].decrease(round, boostSharesRemoved);
             self.totalBoostPowerRemovedHistory[tokenAddress].increase(round, boostSharesRemoved);

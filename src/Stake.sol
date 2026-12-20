@@ -4,6 +4,7 @@ pragma solidity =0.8.37;
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Pagination} from "@libs/Pagination.sol";
 import {StakeRoundHistory, StakeRoundHistoryState} from "./StakeRoundHistory.sol";
 import {IPhase} from "./interfaces/IPhase.sol";
 import {ILaunch} from "./interfaces/ILaunch.sol";
@@ -14,7 +15,14 @@ import {IUniswapV2Pair} from "./interfaces/UniswapV2/IUniswapV2Pair.sol";
 import {IUniswapV2Factory} from "./interfaces/UniswapV2/IUniswapV2Factory.sol";
 import {IUniswapV2Router02} from "./interfaces/UniswapV2/IUniswapV2Router02.sol";
 import {IVote} from "./interfaces/IVote.sol";
-import {IStake, DexConfig, MemberStake, TotalStake} from "./interfaces/IStake.sol";
+import {
+    IStake,
+    DexConfig,
+    MemberStake,
+    TotalStake,
+    BoostStakeAbandonInfo,
+    LiquidityStakeAbandonInfo
+} from "./interfaces/IStake.sol";
 
 struct AddedLiquidity {
     uint256 tokenAmount;
@@ -86,6 +94,21 @@ struct BoostStakedPayload {
     uint256 totalGovPower;
 }
 
+struct LiquidityStakeAbandonedPayload {
+    address tokenAddress;
+    uint256 round;
+    uint256 memberId;
+    address caller;
+    uint256 promisedWaitingPhases;
+    uint256 liquidityShares;
+    uint256 lpToFeeLp;
+    uint256 govPowerRemoved;
+    uint256 totalLiquidityShares;
+    uint256 totalWithdrawableLp;
+    uint256 totalFeeLp;
+    uint256 totalGovPower;
+}
+
 contract Stake is IStake {
     using StakeRoundHistory for StakeRoundHistoryState;
     using SafeERC20 for IERC20;
@@ -127,6 +150,14 @@ contract Stake is IStake {
     mapping(address => uint256) internal _totalLiquidityTokenAmount;
     // tokenAddress => memberId => last round a liquidity or boost addition exceeded existing shares
     mapping(address tokenAddress => mapping(uint256 memberId => uint256)) public lastMajorStakeRound;
+    // tokenAddress => append-only boost stake abandonment history
+    mapping(address => BoostStakeAbandonInfo[]) internal _boostStakeAbandonInfosByTokenAddress;
+    // tokenAddress => append-only liquidity stake abandonment history
+    mapping(address => LiquidityStakeAbandonInfo[]) internal _liquidityStakeAbandonInfosByTokenAddress;
+    // tokenAddress => memberId => indexes into the community boost stake abandonment history
+    mapping(address => mapping(uint256 => uint256[])) internal _boostStakeAbandonInfoIndexesByMemberId;
+    // tokenAddress => memberId => indexes into the community liquidity stake abandonment history
+    mapping(address => mapping(uint256 => uint256[])) internal _liquidityStakeAbandonInfoIndexesByMemberId;
 
     // forge-lint: disable-next-item(missing-zero-check)
     constructor(
@@ -405,6 +436,104 @@ contract Stake is IStake {
         });
     }
 
+    function abandonBoostStake(address tokenAddress, uint256 memberId) external onlyMemberOwner(memberId) {
+        _checkToken(tokenAddress);
+        MemberStake storage member = _memberStake[tokenAddress][memberId];
+        _checkNoUnstakeRequest(member, tokenAddress, memberId);
+        uint256 boostShares = member.boostShares;
+        if (boostShares == 0) revert NoStakedBoost(tokenAddress, memberId);
+
+        uint256 round = _currentRound();
+
+        member.boostShares = 0;
+        TotalStake storage totals = _totalStake[tokenAddress];
+        totals.totalBoostShares -= boostShares;
+        _roundHistory.recordBoostAbandon(tokenAddress, round, memberId, boostShares);
+
+        uint256 boostStakeAbandonInfoIndex = _boostStakeAbandonInfosByTokenAddress[tokenAddress].length;
+        _boostStakeAbandonInfosByTokenAddress[tokenAddress].push(
+            BoostStakeAbandonInfo({
+                round: round,
+                blockNumber: block.number,
+                memberId: memberId,
+                caller: msg.sender,
+                boostSharesBurned: boostShares
+            })
+        );
+        _boostStakeAbandonInfoIndexesByMemberId[tokenAddress][memberId].push(boostStakeAbandonInfoIndex);
+
+        ILOVE20Token(tokenAddress).burn(boostShares);
+
+        // forge-lint: disable-next-item(reentrancy-events)
+        emit BoostStakeAbandoned({
+            tokenAddress: tokenAddress,
+            round: round,
+            memberId: memberId,
+            caller: msg.sender,
+            boostSharesBurned: boostShares,
+            totalBoostShares: totals.totalBoostShares,
+            totalBoostPower: _roundHistory.totalBoostPower(tokenAddress, round)
+        });
+    }
+
+    function abandonLiquidityStake(address tokenAddress, uint256 memberId) external onlyMemberOwner(memberId) {
+        _checkToken(tokenAddress);
+        address pair = _pairFor(tokenAddress);
+        MemberStake storage member = _memberStake[tokenAddress][memberId];
+        _checkNoUnstakeRequest(member, tokenAddress, memberId);
+        _checkStakedLiquidity(member, tokenAddress, memberId);
+        if (member.boostShares != 0) revert BoostStakeNotCleared(tokenAddress, memberId);
+
+        uint256 round = _currentRound();
+
+        uint256 promisedWaitingPhases = member.promisedWaitingPhases;
+        uint256 liquidityShares = member.liquidityShares;
+        uint256 govPowerRemoved = _govPowerOf(member);
+
+        delete _memberStake[tokenAddress][memberId];
+        delete lastMajorStakeRound[tokenAddress][memberId];
+        _roundHistory.recordUnlock(tokenAddress, round, memberId, govPowerRemoved, 0);
+
+        _settleFees(tokenAddress, pair, round);
+
+        TotalStake storage totals = _totalStake[tokenAddress];
+        uint256 lpToFeeLp =
+            _withdrawableLpForShares(liquidityShares, totals.lastWithdrawableLp, totals.totalLiquidityShares);
+        totals.lastWithdrawableLp -= lpToFeeLp;
+        totals.lastFeeLp += lpToFeeLp;
+
+        uint256 liquidityPrincipal = _totalLiquidityTokenAmount[tokenAddress];
+        _totalLiquidityTokenAmount[tokenAddress] =
+            liquidityPrincipal - (liquidityShares * liquidityPrincipal) / totals.totalLiquidityShares;
+        totals.totalLiquidityShares -= liquidityShares;
+
+        uint256 liquidityStakeAbandonInfoIndex = _liquidityStakeAbandonInfosByTokenAddress[tokenAddress].length;
+        _liquidityStakeAbandonInfosByTokenAddress[tokenAddress].push(
+            LiquidityStakeAbandonInfo({
+                round: round,
+                blockNumber: block.number,
+                memberId: memberId,
+                caller: msg.sender,
+                liquidityShares: liquidityShares,
+                lpToFeeLp: lpToFeeLp
+            })
+        );
+        _liquidityStakeAbandonInfoIndexesByMemberId[tokenAddress][memberId].push(liquidityStakeAbandonInfoIndex);
+
+        _emitLiquidityStakeAbandoned(
+            _liquidityStakeAbandonedPayload(
+                tokenAddress,
+                round,
+                memberId,
+                msg.sender,
+                promisedWaitingPhases,
+                liquidityShares,
+                lpToFeeLp,
+                govPowerRemoved
+            )
+        );
+    }
+
     function mergeStake(address tokenAddress, uint256 sourceMemberId, uint256 targetMemberId)
         external
         onlyMemberOwner(sourceMemberId)
@@ -595,6 +724,70 @@ contract Stake is IStake {
     function totalBoostPowerRemoved(address tokenAddress, uint256 round) external view returns (uint256) {
         _checkRoundStarted(round);
         return _roundHistory.totalBoostPowerRemoved(tokenAddress, round);
+    }
+
+    function boostStakeAbandonInfos(
+        address tokenAddress,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (BoostStakeAbandonInfo[] memory boostStakeAbandonInfoList, uint256 totalCount) {
+        BoostStakeAbandonInfo[] storage infos = _boostStakeAbandonInfosByTokenAddress[tokenAddress];
+        totalCount = infos.length;
+        uint256[] memory indices = Pagination.paginateIndices(totalCount, offset, limit, reverse);
+        boostStakeAbandonInfoList = new BoostStakeAbandonInfo[](indices.length);
+        for (uint256 i = 0; i < indices.length; i++) {
+            boostStakeAbandonInfoList[i] = infos[indices[i]];
+        }
+    }
+
+    function boostStakeAbandonInfosByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (BoostStakeAbandonInfo[] memory boostStakeAbandonInfoList, uint256 totalCount) {
+        uint256[] storage infoIndexes = _boostStakeAbandonInfoIndexesByMemberId[tokenAddress][memberId];
+        totalCount = infoIndexes.length;
+        uint256[] memory pageIndexes = Pagination.paginateIndices(totalCount, offset, limit, reverse);
+        BoostStakeAbandonInfo[] storage infos = _boostStakeAbandonInfosByTokenAddress[tokenAddress];
+        boostStakeAbandonInfoList = new BoostStakeAbandonInfo[](pageIndexes.length);
+        for (uint256 i = 0; i < pageIndexes.length; i++) {
+            boostStakeAbandonInfoList[i] = infos[infoIndexes[pageIndexes[i]]];
+        }
+    }
+
+    function liquidityStakeAbandonInfos(
+        address tokenAddress,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (LiquidityStakeAbandonInfo[] memory liquidityStakeAbandonInfoList, uint256 totalCount) {
+        LiquidityStakeAbandonInfo[] storage infos = _liquidityStakeAbandonInfosByTokenAddress[tokenAddress];
+        totalCount = infos.length;
+        uint256[] memory indices = Pagination.paginateIndices(totalCount, offset, limit, reverse);
+        liquidityStakeAbandonInfoList = new LiquidityStakeAbandonInfo[](indices.length);
+        for (uint256 i = 0; i < indices.length; i++) {
+            liquidityStakeAbandonInfoList[i] = infos[indices[i]];
+        }
+    }
+
+    function liquidityStakeAbandonInfosByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (LiquidityStakeAbandonInfo[] memory liquidityStakeAbandonInfoList, uint256 totalCount) {
+        uint256[] storage infoIndexes = _liquidityStakeAbandonInfoIndexesByMemberId[tokenAddress][memberId];
+        totalCount = infoIndexes.length;
+        uint256[] memory pageIndexes = Pagination.paginateIndices(totalCount, offset, limit, reverse);
+        LiquidityStakeAbandonInfo[] storage infos = _liquidityStakeAbandonInfosByTokenAddress[tokenAddress];
+        liquidityStakeAbandonInfoList = new LiquidityStakeAbandonInfo[](pageIndexes.length);
+        for (uint256 i = 0; i < pageIndexes.length; i++) {
+            liquidityStakeAbandonInfoList[i] = infos[infoIndexes[pageIndexes[i]]];
+        }
     }
 
     function _currentRound() private view returns (uint256) {
@@ -884,6 +1077,50 @@ contract Stake is IStake {
             boostShares: payload.boostShares,
             totalBoostShares: payload.totalBoostShares,
             totalBoostPower: payload.totalBoostPower,
+            totalGovPower: payload.totalGovPower
+        });
+    }
+
+    function _liquidityStakeAbandonedPayload(
+        address tokenAddress,
+        uint256 round,
+        uint256 memberId,
+        address caller,
+        uint256 promisedWaitingPhases,
+        uint256 liquidityShares,
+        uint256 lpToFeeLp,
+        uint256 govPowerRemoved
+    ) private view returns (LiquidityStakeAbandonedPayload memory payload) {
+        TotalStake storage totals = _totalStake[tokenAddress];
+
+        payload.tokenAddress = tokenAddress;
+        payload.round = round;
+        payload.memberId = memberId;
+        payload.caller = caller;
+        payload.promisedWaitingPhases = promisedWaitingPhases;
+        payload.liquidityShares = liquidityShares;
+        payload.lpToFeeLp = lpToFeeLp;
+        payload.govPowerRemoved = govPowerRemoved;
+        payload.totalLiquidityShares = totals.totalLiquidityShares;
+        payload.totalWithdrawableLp = totals.lastWithdrawableLp;
+        payload.totalFeeLp = totals.lastFeeLp;
+        payload.totalGovPower = _roundHistory.totalGovPower(tokenAddress, round);
+    }
+
+    function _emitLiquidityStakeAbandoned(LiquidityStakeAbandonedPayload memory payload) private {
+        // forge-lint: disable-next-item(reentrancy-events)
+        emit LiquidityStakeAbandoned({
+            tokenAddress: payload.tokenAddress,
+            round: payload.round,
+            memberId: payload.memberId,
+            caller: payload.caller,
+            promisedWaitingPhases: payload.promisedWaitingPhases,
+            liquidityShares: payload.liquidityShares,
+            lpToFeeLp: payload.lpToFeeLp,
+            govPowerRemoved: payload.govPowerRemoved,
+            totalLiquidityShares: payload.totalLiquidityShares,
+            totalWithdrawableLp: payload.totalWithdrawableLp,
+            totalFeeLp: payload.totalFeeLp,
             totalGovPower: payload.totalGovPower
         });
     }

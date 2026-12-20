@@ -181,6 +181,28 @@ contract StakeInvariantTest {
         stake.withdraw(address(token), memberId, type(uint256).max);
     }
 
+    function abandonBoost(uint256 memberIndex) public {
+        memberIndex = bound(memberIndex, 0, MEMBER_COUNT - 1);
+        uint256 memberId = _memberIds[memberIndex];
+        (uint256 liquidityShares, uint256 boostShares, , uint256 unlockRequestPhase, , , ) =
+            stake.memberStake(address(token), memberId);
+        if (liquidityShares == 0 || boostShares == 0 || unlockRequestPhase != 0) return;
+
+        vm.prank(_members[memberIndex]);
+        stake.abandonBoostStake(address(token), memberId);
+    }
+
+    function abandonLiquidity(uint256 memberIndex) public {
+        memberIndex = bound(memberIndex, 0, MEMBER_COUNT - 1);
+        uint256 memberId = _memberIds[memberIndex];
+        (uint256 liquidityShares, uint256 boostShares, , uint256 unlockRequestPhase, , , ) =
+            stake.memberStake(address(token), memberId);
+        if (liquidityShares == 0 || boostShares != 0 || unlockRequestPhase != 0) return;
+
+        vm.prank(_members[memberIndex]);
+        stake.abandonLiquidityStake(address(token), memberId);
+    }
+
     function merge(uint256 sourceIndex, uint256 targetIndex) public {
         sourceIndex = bound(sourceIndex, 0, MEMBER_COUNT - 1);
         targetIndex = bound(targetIndex, 0, MEMBER_COUNT - 1);

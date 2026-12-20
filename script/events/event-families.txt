@@ -22,6 +22,8 @@ StakeWithdrawn core.stake
 FeesSettled core.stake
 FeeReclassified core.stake
 StakesMerged core.stake
+BoostStakeAbandoned core.stake
+LiquidityStakeAbandoned core.stake
 ProposalCreated core.proposal
 ProposalSubmitted core.proposal
 VoteCast core.proposal

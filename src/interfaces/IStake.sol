@@ -25,6 +25,23 @@ struct DexConfig {
     uint256 swapFeeForProtocolRatio;
 }
 
+struct BoostStakeAbandonInfo {
+    uint256 round;
+    uint256 blockNumber;
+    uint256 memberId;
+    address caller;
+    uint256 boostSharesBurned;
+}
+
+struct LiquidityStakeAbandonInfo {
+    uint256 round;
+    uint256 blockNumber;
+    uint256 memberId;
+    address caller;
+    uint256 liquidityShares;
+    uint256 lpToFeeLp;
+}
+
 interface IStakeErrors {
     error InexactTokenTransfer(
         address tokenAddress,
@@ -103,6 +120,14 @@ interface IStakeErrors {
         uint256 memberId,
         uint256 requested,
         uint256 allowed
+    );
+    error NoStakedBoost(
+        address tokenAddress,
+        uint256 memberId
+    );
+    error BoostStakeNotCleared(
+        address tokenAddress,
+        uint256 memberId
     );
 }
 
@@ -209,6 +234,29 @@ interface IStakeEvents {
         uint256 prevSourcePromisedWaitingPhases,
         uint256 totalGovPower
     );
+    event BoostStakeAbandoned(
+        address indexed tokenAddress,
+        uint256 indexed round,
+        uint256 indexed memberId,
+        address caller,
+        uint256 boostSharesBurned,
+        uint256 totalBoostShares,
+        uint256 totalBoostPower
+    );
+    event LiquidityStakeAbandoned(
+        address indexed tokenAddress,
+        uint256 indexed round,
+        uint256 indexed memberId,
+        address caller,
+        uint256 promisedWaitingPhases,
+        uint256 liquidityShares,
+        uint256 lpToFeeLp,
+        uint256 govPowerRemoved,
+        uint256 totalLiquidityShares,
+        uint256 totalWithdrawableLp,
+        uint256 totalFeeLp,
+        uint256 totalGovPower
+    );
 }
 
 interface IStake is IStakeErrors, IStakeEvents {
@@ -243,6 +291,8 @@ interface IStake is IStakeErrors, IStakeEvents {
     function withdraw(address tokenAddress, uint256 memberId, uint256 deadline) external;
     function lastMajorStakeRound(address tokenAddress, uint256 memberId) external view returns (uint256);
     function mergeStake(address tokenAddress, uint256 sourceMemberId, uint256 targetMemberId) external;
+    function abandonBoostStake(address tokenAddress, uint256 memberId) external;
+    function abandonLiquidityStake(address tokenAddress, uint256 memberId) external;
 
     function PROMISED_WAITING_PHASES_MIN() external view returns (uint256);
     function PROMISED_WAITING_PHASES_MAX() external view returns (uint256);
@@ -305,4 +355,30 @@ interface IStake is IStakeErrors, IStakeEvents {
     function totalBoostPower(address tokenAddress, uint256 round) external view returns (uint256);
     function totalBoostPowerAdded(address tokenAddress, uint256 round) external view returns (uint256);
     function totalBoostPowerRemoved(address tokenAddress, uint256 round) external view returns (uint256);
+    function boostStakeAbandonInfos(
+        address tokenAddress,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (BoostStakeAbandonInfo[] memory boostStakeAbandonInfoList, uint256 totalCount);
+    function boostStakeAbandonInfosByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (BoostStakeAbandonInfo[] memory boostStakeAbandonInfoList, uint256 totalCount);
+    function liquidityStakeAbandonInfos(
+        address tokenAddress,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (LiquidityStakeAbandonInfo[] memory liquidityStakeAbandonInfoList, uint256 totalCount);
+    function liquidityStakeAbandonInfosByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (LiquidityStakeAbandonInfo[] memory liquidityStakeAbandonInfoList, uint256 totalCount);
 }
