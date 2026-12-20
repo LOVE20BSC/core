@@ -16,6 +16,7 @@ import {ILOVE20Token} from "../../src/interfaces/ILOVE20Token.sol";
 import {ILaunch} from "../../src/interfaces/ILaunch.sol";
 import {IProposalExecutor} from "../../src/interfaces/IProposalExecutor.sol";
 import {IMint, IMintErrors, ProposalRewardStatus} from "../../src/interfaces/IMint.sol";
+import {IVoteErrors} from "../../src/interfaces/IVote.sol";
 
 interface TestVm {
     function prank(address) external;
@@ -1489,6 +1490,72 @@ contract MintRealIntegrationTest {
         uint256 r4Votes = vote.voteAmountByMemberId(address(token), data.round4, 1);
         assertEq(r1Votes, VOTE_AMOUNT_MEMBER1, "Round 1 must have 100 votes");
         assertEq(r4Votes, VOTE_AMOUNT_MEMBER2, "Round 4 must have 60 votes");
+    }
+
+    function testRealIntegration_UnstakeAfterCurrentRoundVoteKeepsVoteButBlocksRevote() public {
+        vm.roll(block.number + BLOCKS_PAST_ROUND0);
+        _stakeLiquidityForMembers(STAKE_AMOUNT_MEMBER1, STAKE_AMOUNT_MEMBER2);
+
+        vm.startPrank(member1);
+        token.approve(address(stake), BOOST_AMOUNT);
+        stake.stakeBoost(address(token), BOOST_AMOUNT, PROMISED_WAITING_PHASES, 1, type(uint256).max);
+        vm.stopPrank();
+
+        uint256 round = phase.currentPhase();
+        uint256 boostBefore = stake.boostPower(address(token), round, 1);
+        assertTrue(boostBefore > 0, "member1 has boost power before voting");
+
+        vm.prank(member1);
+        uint256 proposalId = submit.submitNewProposal(
+            address(token),
+            1,
+            ProposalBody({
+                title: "Same-round unlock",
+                details: "Vote then unlock",
+                executor: address(0x4a01),
+                executorMode: ExecutorMode.NoCallback,
+                creationData: ""
+            }),
+            ""
+        );
+
+        uint256[] memory proposalIds = new uint256[](1);
+        proposalIds[0] = proposalId;
+        uint256[] memory voteAmounts = new uint256[](1);
+        voteAmounts[0] = VOTE_AMOUNT_MEMBER1;
+        vm.prank(member1);
+        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0));
+
+        uint256 votesBefore = vote.voteAmountByMemberId(address(token), round, 1);
+        assertEq(votesBefore, VOTE_AMOUNT_MEMBER1, "member1 vote is recorded");
+        assertEq(vote.voterBoost(address(token), round, 1), boostBefore, "vote records the boost snapshot");
+        assertEq(vote.totalVoteAmount(address(token), round), VOTE_AMOUNT_MEMBER1, "round vote total is recorded");
+        assertEq(
+            vote.voteAmountByProposalId(address(token), round, proposalId),
+            VOTE_AMOUNT_MEMBER1,
+            "proposal vote total is recorded"
+        );
+
+        vm.prank(member1);
+        stake.unstake(address(token), 1);
+
+        (, , , uint256 unlockRequestPhase, , ,) = stake.memberStake(address(token), 1);
+        assertEq(unlockRequestPhase, round, "unlock marks the current round");
+        assertEq(stake.govPower(address(token), round, 1), 0, "unlock clears current-round governance power");
+        assertEq(stake.boostPower(address(token), round, 1), 0, "unlock clears current-round boost power");
+        assertEq(vote.voteAmountByMemberId(address(token), round, 1), votesBefore, "cast vote is kept");
+        assertEq(vote.voterBoost(address(token), round, 1), boostBefore, "vote boost snapshot is kept");
+        assertEq(vote.totalVoteAmount(address(token), round), VOTE_AMOUNT_MEMBER1, "round vote total is kept");
+        assertEq(
+            vote.voteAmountByProposalId(address(token), round, proposalId),
+            VOTE_AMOUNT_MEMBER1,
+            "proposal vote total is kept"
+        );
+        assertEq(submit.proposalIdBySubmitterId(address(token), round, 1), proposalId, "submission is kept");
+
+        vm.prank(member1);
+        vm.expectRevert(abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, address(token), 1));
+        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0));
     }
 
     // ==================== Test 6: Destroy Minted Proposal Reward ====================

@@ -798,34 +798,37 @@ contract StakeTest {
         ), "Should revert on second unstake request");
     }
 
-    function testUnstakeRevertsIfMemberVotedInCurrentRound() external {
+    function testUnstakeSucceedsAfterVotingInCurrentRound() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         vote.setVoteAmount(address(childToken), 1, memberId1, 100);
 
         vm().prank(owner1);
-        vm().expectRevert(
-            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
-        );
         stake.unstake(address(childToken), memberId1);
 
         (, , , uint256 unlockPhase, , ,) = stake.memberStake(address(childToken), memberId1);
-        require(unlockPhase == 0, "Unlock must not be recorded");
-        require(_govPower(address(childToken), memberId1) > 0, "Governance power must stay live");
+        require(unlockPhase == 1, "Unlock should be recorded in the current round");
+        require(_govPower(address(childToken), memberId1) == 0, "Governance power must be cleared");
+        require(
+            vote.voteAmountByMemberId(address(childToken), 1, memberId1) == 100,
+            "Votes already cast must stay recorded"
+        );
     }
 
-    function testUnstakeRevertsIfMemberSubmittedInCurrentRound() external {
+    function testUnstakeSucceedsAfterSubmittingInCurrentRound() external {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         mockSubmit.setProposalIdBySubmitter(address(childToken), 1, memberId1, 7);
 
+        vm().prank(owner1);
+        stake.unstake(address(childToken), memberId1);
+
+        (, , , uint256 unlockPhase, , ,) = stake.memberStake(address(childToken), memberId1);
+        require(unlockPhase == 1, "Unlock should be recorded in the current round");
+        require(_govPower(address(childToken), memberId1) == 0, "Governance power must be cleared");
         require(
-            _revertedWith(
-                owner1,
-                abi.encodeWithSelector(Stake.unstake.selector, address(childToken), memberId1),
-                abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
-            ),
-            "Should revert when the member submitted in the current round"
+            mockSubmit.proposalIdBySubmitterId(address(childToken), 1, memberId1) == 7,
+            "Submitted proposal must stay recorded"
         );
     }
 
@@ -1159,11 +1162,25 @@ contract StakeTest {
         stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
 
         // Simulate vote
-        vote.setVoteAmount(address(childToken), 1, memberId1, 100);
+        phase.setPhase(20);
+        vote.setVoteAmount(address(childToken), 20, memberId1, 100);
 
         vm().prank(owner1);
         vm().expectRevert(
-            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 1, memberId1)
+            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 20, memberId1)
+        );
+        stake.mergeStake(address(childToken), memberId1, memberId3);
+    }
+
+    function testMergeStakeRevertsIfSourceSubmitted() external {
+        stakeAsOwner(owner1, memberId1, 1000e18, 1000e18, 10);
+
+        phase.setPhase(20);
+        mockSubmit.setProposalIdBySubmitter(address(childToken), 20, memberId1, 7);
+
+        vm().prank(owner1);
+        vm().expectRevert(
+            abi.encodeWithSelector(IStakeErrors.GovPowerUsed.selector, address(childToken), 20, memberId1)
         );
         stake.mergeStake(address(childToken), memberId1, memberId3);
     }

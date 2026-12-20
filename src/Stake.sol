@@ -354,10 +354,6 @@ contract Stake is IStake {
         _checkStakedLiquidity(member, tokenAddress, memberId);
 
         uint256 round = _currentRound();
-        if (_hasUsedGovPower(tokenAddress, round, memberId)) {
-            revert GovPowerUsed(tokenAddress, round, memberId);
-        }
-
         uint256 govPowerRemoved = _govPowerOf(member);
         uint256 boostShares = member.boostShares;
 
