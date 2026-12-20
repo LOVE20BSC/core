@@ -52,7 +52,7 @@
 
 **衡量去中心化的关键，在于权力能否被博弈。** 即使起初一个人拥有全部治理权，后来者也可以通过流动性质押取得治理权，降低原有治理者的权重占比。父币的流动性、交易深度和链上费用会影响参与成本。社群越容易吸引新的治理者，成员就越有机会通过推举和投票改变社群的方向。
 
-部署后的合约及依赖保持固定，成员仍可通过提案和执行器扩展应用，也可依新的共识选择其他实现。不同实现之间如何承接及处理历史权益，需要成员另行形成共识并制定可核验的规则。关于协议演化的整体理解，见[LOVE20 协议哲学](https://love20bsc.github.io/docs/protocol-philosophy.html)。
+部署后的合约及依赖保持固定，成员仍可通过提案和执行器扩展应用，也可依新的共识选择其他实现。不同实现之间如何承接及处理历史权益，需要成员另行形成共识并制定可核验的规则。关于协议演化的整体理解，见[《协议哲学》](https://love20bsc.github.io/docs/protocol-philosophy.html)。
 
 ## 结语
 
@@ -65,5 +65,6 @@
 - [Core 参与规则](https://love20bsc.github.io/docs/core/)
 - [Core 提案与投票规则](https://love20bsc.github.io/docs/core/proposal.html)
 - [Core 开发规格](specs/README.md)
-- [LOVE20 协议哲学](https://love20bsc.github.io/docs/protocol-philosophy.html)
-- [LOVE20 宣言与设计原则](https://love20bsc.github.io/docs/manifesto.html)
+- [宣言](https://love20bsc.github.io/docs/manifesto.html)
+- [协议哲学](https://love20bsc.github.io/docs/protocol-philosophy.html)
+- [设计原则](https://love20bsc.github.io/docs/design-principles.html)
