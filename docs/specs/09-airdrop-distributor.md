@@ -52,7 +52,3 @@ amount = floor(tokenBalance * share / remainingShare)
 Root 和份额账本没有管理员改写、暂停或资产取回入口。错误 Root 或份额总量不符可能导致部分资产永久无法领取；快照发布前必须独立核对 Root、正份额和 `Σshare = 1e18`。`NoCallback` 模式下将本合约作为子币 Distributor 不会写入该子币配置，故使用本合约分发子币时必须使用 Callback 模式。
 
 函数、事件和错误 ABI 见 [`IAirdropDistributor.sol`](../../src/interfaces/distributor/IAirdropDistributor.sol)。只读查询返回配置状态、领取进度和当前余额；分页读取已配置 Token。具体字段及分页参数以接口声明为准。
-
-## 验收
-
-覆盖首币/子币配置隔离、回调鉴权、起始轮下限与当前轮边界、Merkle 资格、重复领取、动态余额比例、零份额与超剩余份额、转账失败原子性、URI 权限及 NFT 转移后的权限变化。

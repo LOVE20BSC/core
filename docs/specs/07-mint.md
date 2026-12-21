@@ -48,20 +48,21 @@ boostIncentive = totalVoterBoost == 0
 
 ## 提案激励
 
-提案激励池按该轮 Proposal 得票占全轮总票的比例分配。提案有正数票，且达到向上取整门槛时方可铸造：
+提案得票大于零且达到 `minimumVotes` 时达标。理论份额 `proposalIncentive` 以该轮全部实投票数为分母。总票数为零时，份额为零。
 
 ```text
 minimumVotes = ceil(totalVoteAmount * PROPOSAL_REWARD_MIN_VOTE_RATIO / 1e18)
 proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 ```
 
-每社区每轮每 Proposal 最多铸造一次；只有该 Proposal 创建时绑定的 Executor 可调用 Mint 为其铸造，并指定非零接收地址。门槛未满足、提案池为空或份额向下取整为零时不能铸造。提案激励不增加 Launch credit。
+治理轮结束后，只有创建时绑定的 Executor 可为达标提案铸造激励，接收地址须非零。提案池为空或份额取整为零时不能铸造。每项提案每轮最多铸造一次，Core 不设领取期限。提案激励不增加 Launch credit。
 
 ## 取消未使用预留
 
-取消表示解除未用额度的预留，不是从 Token 供应或成员余额销毁代币。只有取消额度记入 `totalRewardCancelled` 并返回可用额度。
+取消须满足 Token 已登记且治理轮已结束。取消金额计入 `totalRewardCancelled`，等额恢复 `rewardAvailable`。重复取消幂等。
 
-- **无加速权快照**：轮次结束后，任何人可调用 `cancelUnusedBoostReward`。仅当治理池非零且该轮 Vote 快照总加速份额为零时，取消治理池中加速部分；其余情形不改变状态。取消后可重试但不会重复计账。
+治理池非零且该轮加速权快照总量为零时，任何人可调用 `cancelUnusedBoostReward` 取消治理池中的加速部分。
+
 - **未达标提案**：轮次结束后，任何人可逐项调用 `cancelProposalReward` 取消有票但低于门槛的 Proposal 份额。零票和已达标 Proposal 不由此入口取消。每项份额按原始提案池和总票数独立向下取整。
 - **尾差释放**：当所有有票且未达标 Proposal 的票数累计处理量等于该轮总票数时，取消提案池扣除已逐项取消额度后的剩余尾差。若仍有达标 Proposal，未达标份额处理完不会取消达标份额。
 - **未领取激励**：已达标提案激励没有超时取消入口；其 Executor 未调用铸造时，对应未结预留继续占用额度。
@@ -71,7 +72,3 @@ proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 Mint 提供轮次池、累计账本、可用额度、成员 Launch credit 及激励结算预览查询，具体 ABI 见 [`IMint.sol`](../../src/interfaces/IMint.sol)。预览值按当前链上状态计算，不是之后交易的领取承诺。
 
 `mintGovRewards` 按输入轮次顺序处理多个治理轮；批次须由成员身份当前所有者调用，任一轮失败则整批回滚。激励铸造与由此产生的 Launch credit/发射次数变更必须原子完成。
-
-## 验收
-
-需验证首票预留一次性、三项额度账本不变量、两类治理激励公式、提案门槛向上取整、未使用加速池取消、未达标提案逐项取消与尾差、达标未领取额度保持预留，以及批量回滚。

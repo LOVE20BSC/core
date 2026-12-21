@@ -42,7 +42,3 @@ Token 创建时将 `LAUNCH_AMOUNT` 初始供应铸给 Distributor；`0 < LAUNCH_
 ## 查询与接口
 
 Launch 可查询首币、任意登记 Token 的父币与 Distributor 关系、Token 是否登记、各成员剩余发射次数、社区累计已产生次数，及按集合分页的 Token、子币列表和按 Distributor 分组的 Token 列表。未登记 Token 的单值查询返回零地址。查询次序、分页参数、事件和错误 ABI 见 [`ILaunch.sol`](../../src/interfaces/ILaunch.sol)；Token 标准接口与专属供应行为见 [`ILOVE20Token.sol`](../../src/interfaces/ILOVE20Token.sol)。
-
-## 验收
-
-覆盖首币创建、不同父币社区的次数隔离、次数增加/融合/消耗、当前所有者权限、发射后父币固定、符号边界、Pair 创建或复用、Callback 状态可见及任一步失败的原子回滚。

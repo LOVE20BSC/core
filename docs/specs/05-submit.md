@@ -31,8 +31,6 @@ memberGovPower >= requiredGovPower
 
 回调 ABI 见 [`IProposalExecutor.sol`](../../src/interfaces/IProposalExecutor.sol)。接口、查询和事件 ABI 见 [`ISubmit.sol`](../../src/interfaces/ISubmit.sol)。查询应保留创建顺序或推举顺序所承诺的排序；分页返回当前筛选集合及其总数，详情批量读取须保持请求 ID 的位置对应。未知 Proposal 不得用空详情掩盖。
 
-## 原子性与验收
+## 原子性
 
 创建、推举、Phase 同步及 Executor 回调属于同一笔交易。任一后续步骤失败时，不得留下已创建 Proposal、已占用名额或部分索引。
-
-验收覆盖推举门槛取整、单成员和单提案的推举限制、每个社区每轮的推举上限、创建即推举、再推举、首次推举触发同步，以及 Callback 顺序与回滚。
