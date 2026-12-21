@@ -50,7 +50,7 @@ contract Phase is IPhase {
 
     function currentPhaseBlocks() public view returns (uint256) {
         uint256 phase = currentPhase();
-        if (phase == 0) revert PhaseNotStarted();
+        if (phase == 0) revert PhaseNotStarted(1, 0);
         return _phaseBlocks(phase);
     }
 
@@ -59,7 +59,7 @@ contract Phase is IPhase {
     function lastSyncPhase() external view returns (uint256) { return _lastSyncPhase; }
 
     function phaseInfo(uint256 phaseNumber) public view returns (uint256 startBlock, uint256 phaseBlocks) {
-        if (phaseNumber == 0) revert PhaseNotStarted();
+        if (phaseNumber == 0) revert ZeroPhaseNumber();
         (bool found, uint256 key) = _segmentPhaseIndex.nearest(phaseNumber);
         assert(found);
         Segment memory segment = _segmentByPhase[key];
@@ -90,7 +90,7 @@ contract Phase is IPhase {
 
     function sync() external returns (bool adjusted, uint256 newPhaseBlocks) {
         uint256 phase = currentPhase();
-        if (phase == 0) revert PhaseNotStarted();
+        if (phase == 0) revert PhaseNotStarted(1, 0);
         uint256 phaseBlocks = _phaseBlocks(phase);
         if (_lastSyncPhase == phase) {
             // forge-lint: disable-next-line(boolean-cst)

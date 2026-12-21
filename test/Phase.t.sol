@@ -29,21 +29,60 @@ contract PhaseTest {
         require(phase.SYNC_OBSERVATION_LIMIT() == OBSERVATION_LIMIT);
         require(phase.phaseAtBlock(origin - 1) == 0);
         require(phase.currentPhase() == 0);
+        require(phase.phaseAtBlock(origin) == 1);
+        require(phase.phaseAtBlock(origin + 2 * PHASE_BLOCKS) == 3);
+
+        (uint256 start, uint256 length) = phase.phaseInfo(1);
+        require(start == origin && length == PHASE_BLOCKS);
+        (start, length) = phase.phaseInfo(4);
+        require(start == origin + 3 * PHASE_BLOCKS && length == PHASE_BLOCKS);
+
         (bool ok, bytes memory data) = address(phase).call(
             abi.encodeWithSelector(IPhase.currentPhaseBlocks.selector)
         );
-        require(!ok && _selector(data) == IPhaseErrors.PhaseNotStarted.selector);
+        require(
+            !ok
+                && _revertEquals(
+                    data, abi.encodeWithSelector(IPhaseErrors.PhaseNotStarted.selector, 1, 0)
+                ),
+            "currentPhaseBlocks before origin"
+        );
+
         vm.roll(origin);
         require(phase.currentPhase() == 1);
+        require(phase.phaseAtBlock(origin - 1) == 0);
+        require(phase.phaseAtBlock(origin + PHASE_BLOCKS) == 2);
         require(phase.currentPhaseBlocks() == PHASE_BLOCKS);
-        (uint256 start, uint256 length) = phase.phaseInfo(1);
+        (start, length) = phase.phaseInfo(1);
         require(start == origin && length == PHASE_BLOCKS);
+        (start, length) = phase.phaseInfo(2);
+        require(start == origin + PHASE_BLOCKS && length == PHASE_BLOCKS);
+    }
+
+    function testPhaseInfoZeroRevertsBeforeAndAfterOrigin() external {
+        uint256 origin = block.number + 10;
+        Phase phase = new Phase(origin, PHASE_BLOCKS, TARGET_SECONDS, THRESHOLD, OBSERVATION_LIMIT);
+        bytes memory expected = abi.encodeWithSelector(IPhaseErrors.ZeroPhaseNumber.selector);
+
+        (bool ok, bytes memory data) = address(phase).call(abi.encodeWithSelector(IPhase.phaseInfo.selector, 0));
+        require(!ok && _revertEquals(data, expected), "phaseInfo(0) before origin");
+
+        vm.roll(origin);
+        require(phase.currentPhase() == 1);
+        (ok, data) = address(phase).call(abi.encodeWithSelector(IPhase.phaseInfo.selector, 0));
+        require(!ok && _revertEquals(data, expected), "phaseInfo(0) after origin");
     }
 
     function testSyncBeforeOriginReverts() external {
         Phase phase = new Phase(block.number + 10, PHASE_BLOCKS, TARGET_SECONDS, THRESHOLD, OBSERVATION_LIMIT);
         (bool ok, bytes memory data) = address(phase).call(abi.encodeWithSelector(IPhase.sync.selector));
-        require(!ok && _selector(data) == IPhaseErrors.PhaseNotStarted.selector);
+        require(
+            !ok
+                && _revertEquals(
+                    data, abi.encodeWithSelector(IPhaseErrors.PhaseNotStarted.selector, 1, 0)
+                ),
+            "sync before origin"
+        );
         require(_observationsCount(phase) == 0);
     }
 
@@ -281,9 +320,6 @@ contract PhaseTest {
         // Reverse returns the newest observation first.
         (blockNumbers,, ) = phase.observations(0, 1, true);
         require(blockNumbers.length == 1 && blockNumbers[0] == origin);
-
-        (bool ok, bytes memory data) = address(phase).call(abi.encodeWithSelector(IPhase.phaseInfo.selector, 0));
-        require(!ok && _selector(data) == IPhaseErrors.PhaseNotStarted.selector);
     }
 
     function testObservationPaginationWindows() external {
@@ -381,10 +417,5 @@ contract PhaseTest {
 
     function _revertEquals(bytes memory data, bytes memory expected) private pure returns (bool) {
         return keccak256(data) == keccak256(expected);
-    }
-
-    function _selector(bytes memory data) private pure returns (bytes4 selector) {
-        if (data.length < 4) return bytes4(0);
-        assembly { selector := mload(add(data, 32)) }
     }
 }

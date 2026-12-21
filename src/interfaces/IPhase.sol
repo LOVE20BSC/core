@@ -2,7 +2,11 @@
 pragma solidity =0.8.37;
 
 interface IPhaseErrors {
-    error PhaseNotStarted();
+    error PhaseNotStarted(
+        uint256 requiredPhase,
+        uint256 currentPhase
+    );
+    error ZeroPhaseNumber();
 }
 
 interface IPhaseEvents {

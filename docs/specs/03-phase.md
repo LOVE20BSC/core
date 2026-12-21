@@ -6,10 +6,11 @@ Phase 为所有 Core 社区提供共同的区块时间线。治理轮编号与 P
 
 构造参数为 `ORIGIN_BLOCKS`、`ORIGIN_PHASE_BLOCKS`、`TARGET_SECONDS`、`ADJUST_THRESHOLD` 和 `SYNC_OBSERVATION_LIMIT`。前三项和观测上限为正数；调整阈值使用 `1e18` 精度，范围为 `(0, 1e18]`。网络具体取值由部署配置提供。
 
-- `block.number < ORIGIN_BLOCKS` 时，当前 Phase 为 0；Phase 0 不接受治理操作。
+- `block.number < ORIGIN_BLOCKS` 时，`currentPhase()` 返回 0，治理尚未开始。此时调用 `currentPhaseBlocks()` 或 `sync()` 会回滚。
 - `block.number == ORIGIN_BLOCKS` 时开始 Phase 1。若阶段从区块 `B` 开始，长度为 `L`，该阶段覆盖 `[B, B + L)`，区块 `B + L` 属于下一阶段。
 - 起始配置给出第一段阶段长度。`TARGET_SECONDS` 是校准目标，不用墙上时钟直接划分阶段。
-- `phaseInfo(0)` 无效；`phaseAtBlock` 可查询指定区块所属阶段。
+- `phaseAtBlock` 返回指定区块所属的阶段。查询的区块早于 `ORIGIN_BLOCKS` 时返回 0。
+- `phaseInfo(0)` 始终回滚。查询未来阶段时，按已记录的阶段长度推算起始区块与区块数。
 
 ## 同步与校准
 
