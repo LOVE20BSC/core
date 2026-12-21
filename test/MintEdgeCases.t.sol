@@ -3,7 +3,7 @@ pragma solidity =0.8.37;
 
 import {Mint} from "../src/Mint.sol";
 import {LOVE20Token} from "../src/LOVE20Token.sol";
-import {IMintErrors} from "../src/interfaces/IMint.sol";
+import {IMintErrors, ProposalRewardStatus} from "../src/interfaces/IMint.sol";
 import {ISubmitErrors, ExecutorMode} from "../src/interfaces/ISubmit.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
@@ -206,6 +206,19 @@ contract MintEdgeCasesTest {
             abi.encodeWithSelector(IMintErrors.NotProposalExecutor.selector, address(this), TARGET)
         );
         mint.mintProposalReward(address(token), 1, 1, TARGET);
+    }
+
+    function testEoaProposalExecutorCanCancelQualifiedRewardDirectly() public {
+        setupMint(1000, 10000);
+        reserveRound(1);
+        currentPhaseValue = 2;
+
+        vm.prank(TARGET);
+        mint.cancelProposalReward(address(token), 1, 1);
+
+        (uint256 amount, ProposalRewardStatus status) =
+            mint.proposalRewardSettlement(address(token), 1, 1);
+        require(amount == 900 && status == ProposalRewardStatus.Cancelled, "EOA executor cancelled directly");
     }
 
     function testProposalMintRoundNotReadyReverts() public {

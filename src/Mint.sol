@@ -14,11 +14,6 @@ contract Mint is IMint {
     uint256 private constant PRECISION = 1e18;
     uint256 private constant VOTE_POOL_DIVISOR = 2;
 
-    struct ProposalCancellationState {
-        uint256 voteAmount;
-        uint256 amount;
-    }
-
     struct ProposalRewardVotes {
         uint256 voteAmount;
         uint256 totalVoteAmount;
@@ -45,8 +40,6 @@ contract Mint is IMint {
 
     // tokenAddress => round => proposalId => reward settlement status
     mapping(address => mapping(uint256 => mapping(uint256 => ProposalRewardStatus))) internal _proposalRewardStatus;
-    // tokenAddress => round => votes and floored shares processed by proposal cancellations
-    mapping(address => mapping(uint256 => ProposalCancellationState)) internal _proposalCancellationProgress;
     // tokenAddress => round => memberId => whether the governance reward is settled
     mapping(address => mapping(uint256 => mapping(uint256 => bool))) internal _govMinted;
 
@@ -162,18 +155,28 @@ contract Mint is IMint {
         uint256 round,
         uint256 proposalId
     ) external {
+        _cancelProposalReward(tokenAddress, round, proposalId);
+    }
+
+    function _cancelProposalReward(
+        address tokenAddress,
+        uint256 round,
+        uint256 proposalId
+    ) private {
         if (_checkProposalRewardSettlement(tokenAddress, round, proposalId) == ProposalRewardStatus.Cancelled) return;
-
         ProposalRewardVotes memory votes = _proposalRewardVotes(tokenAddress, round, proposalId);
-        if (votes.voteAmount == 0 || votes.qualified) return;
-
+        if (votes.voteAmount == 0) return;
         uint256 pool = _proposalReward[tokenAddress][round];
         uint256 amount = _proposalRewardAmountByVotes(pool, votes);
-        _proposalRewardStatus[tokenAddress][round][proposalId] = ProposalRewardStatus.Cancelled;
+        if (votes.qualified) {
+            if (amount == 0) return;
+            address executor = _proposalExecutor(tokenAddress, proposalId);
+            if (!_isProposalExecutor(executor)) {
+                revert NotProposalExecutor(msg.sender, executor);
+            }
+        }
 
-        ProposalCancellationState storage progress = _proposalCancellationProgress[tokenAddress][round];
-        progress.voteAmount += votes.voteAmount;
-        progress.amount += amount;
+        _proposalRewardStatus[tokenAddress][round][proposalId] = ProposalRewardStatus.Cancelled;
         _totalRewardCancelled[tokenAddress] += amount;
 
         emit ProposalRewardCancelled({
@@ -183,11 +186,6 @@ contract Mint is IMint {
             amount: amount,
             totalRewardCancelled: _totalRewardCancelled[tokenAddress]
         });
-
-        // Load-bearing: Counting each below-threshold proposal once makes equality proof that only rounding dust remains.
-        if (progress.voteAmount == votes.totalVoteAmount) {
-            _cancelRewardPool(tokenAddress, round, pool - progress.amount, CancelReason.ProposalPoolCancelled);
-        }
     }
 
     function _cancelRewardPool(address tokenAddress, uint256 round, uint256 amount, CancelReason reason) private {
@@ -208,12 +206,20 @@ contract Mint is IMint {
         address tokenAddress,
         uint256 proposalId
     ) {
-        // forge-lint: disable-next-item(unused-return)
-        (address executor, ) = ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId);
-        if (msg.sender != executor) {
+        address executor = _proposalExecutor(tokenAddress, proposalId);
+        if (!_isProposalExecutor(executor)) {
             revert NotProposalExecutor(msg.sender, executor);
         }
         _;
+    }
+
+    function _proposalExecutor(address tokenAddress, uint256 proposalId) private view returns (address executor) {
+        // forge-lint: disable-next-item(unused-return)
+        (executor, ) = ISubmit(SUBMIT_ADDRESS).proposalExecutor(tokenAddress, proposalId);
+    }
+
+    function _isProposalExecutor(address executor) private view returns (bool) {
+        return msg.sender == executor;
     }
 
     function mintProposalReward(

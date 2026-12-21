@@ -129,8 +129,12 @@ contract MintInvariantTest {
         proposalId = bound(proposalId, 1, MAX_PROPOSALS);
         try mint.cancelProposalReward(address(token), round, proposalId) {
             uint256 votes = _proposalVotes[round][proposalId];
-            uint256 minVotes = Math.mulDiv(_totalVotes[round], PROPOSAL_MIN_VOTE_RATIO, PRECISION, Math.Rounding.Ceil);
-            if (round < currentRound && votes > 0 && votes < minVotes) _proposalCancelled[round][proposalId] = true;
+            if (round < currentRound && votes > 0) {
+                uint256 minVotes =
+                    Math.mulDiv(_totalVotes[round], PROPOSAL_MIN_VOTE_RATIO, PRECISION, Math.Rounding.Ceil);
+                uint256 share = Math.mulDiv(mint.proposalReward(address(token), round), votes, _totalVotes[round]);
+                if (votes < minVotes || share > 0) _proposalCancelled[round][proposalId] = true;
+            }
         } catch {}
     }
 
@@ -183,15 +187,11 @@ contract MintInvariantTest {
             if (_boostCancelled[round]) {
                 expected += govReward - (govReward / VOTE_POOL_DIVISOR);
             }
-            uint256 cancelledVotes;
-            uint256 cancelledAmount;
             for (uint256 proposalId = 1; proposalId <= MAX_PROPOSALS; proposalId++) {
                 if (!_proposalCancelled[round][proposalId]) continue;
                 uint256 votes = _proposalVotes[round][proposalId];
-                cancelledVotes += votes;
-                cancelledAmount += Math.mulDiv(proposalReward, votes, _totalVotes[round]);
+                expected += Math.mulDiv(proposalReward, votes, _totalVotes[round]);
             }
-            expected += cancelledVotes == _totalVotes[round] ? proposalReward : cancelledAmount;
         }
         assert(mint.totalRewardCancelled(address(token)) == expected);
     }
@@ -336,8 +336,8 @@ contract MintInvariantTest {
         invariant_CancelledEqualsSumOfReleasedReserves();
     }
 
-    /// @notice When no proposal qualifies, cancelling each share releases the entire proposal pool.
-    function test_proposalPoolIsReleasedAfterEveryBelowThresholdShareIsProcessed() public {
+    /// @notice Cancelling each below-threshold share releases only its individually floored amount.
+    function test_proposalCancellationsReleaseOnlyIndividualFlooredShares() public {
         castThinVotes();
         uint256 votedRound = currentRound;
         require(_totalVotes[votedRound] == MAX_PROPOSALS, "thin spread seeded");
@@ -351,13 +351,16 @@ contract MintInvariantTest {
         for (uint256 proposalId = 1; proposalId <= MAX_PROPOSALS; proposalId++) {
             cancelProposal(votedRound, proposalId);
         }
-        require(mint.totalRewardCancelled(address(token)) == proposalReward, "only the proposal pool is released");
+        uint256 share = Math.mulDiv(proposalReward, 1, _totalVotes[votedRound]);
+        uint256 expectedCancelled = share * MAX_PROPOSALS;
+        require(expectedCancelled <= proposalReward, "floored shares stay within the pool");
+        require(mint.totalRewardCancelled(address(token)) == expectedCancelled, "each floored share is released");
 
         cancelBoost(votedRound);
         require(
             mint.totalRewardCancelled(address(token))
-                == (govReward - (govReward / VOTE_POOL_DIVISOR)) + proposalReward,
-            "both cancelled pools cancelled"
+                == (govReward - (govReward / VOTE_POOL_DIVISOR)) + expectedCancelled,
+            "boost and individual proposal shares share the cancelled ledger"
         );
         invariant_CancelledEqualsSumOfReleasedReserves();
         invariant_ProposalRewardsMatchRoundVoteShares();

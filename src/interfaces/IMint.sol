@@ -2,8 +2,7 @@
 pragma solidity =0.8.37;
 
 enum CancelReason {
-    BoostPoolCancelled,
-    ProposalPoolCancelled
+    BoostPoolCancelled
 }
 
 enum ProposalRewardStatus {

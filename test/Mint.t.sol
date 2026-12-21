@@ -448,10 +448,14 @@ contract MintTest {
 
         vm.recordLogs();
         mint.cancelProposalReward(address(token), 1, 1);
-        mint.cancelProposalReward(address(token), 1, 2);
         mint.cancelProposalReward(address(token), 1, 3);
-        require(vm.getRecordedLogs().length == 0, "skipped proposals emit no events");
-        require(mint.totalRewardCancelled(address(token)) == 42, "duplicate, qualifying and zero-vote calls are no-ops");
+        require(vm.getRecordedLogs().length == 0, "duplicate and zero-vote calls emit no events");
+        vm.prank(address(0xCAFE));
+        vm.expectRevert(
+            abi.encodeWithSelector(IMintErrors.NotProposalExecutor.selector, address(0xCAFE), address(this))
+        );
+        mint.cancelProposalReward(address(token), 1, 2);
+        require(mint.totalRewardCancelled(address(token)) == 42, "skipped calls preserve the cancelled ledger");
         vm.expectRevert(
             abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyCancelled.selector, address(token), 1, 1)
         );
@@ -460,7 +464,60 @@ contract MintTest {
         require(mint.reservedAvailable(address(token)) == 1, "mixed-round dust remains reserved");
     }
 
-    function testLastBelowThresholdProposalReleasesTheAllIneligiblePool() public {
+    function testQualifiedRewardCanOnlyBeCancelledByItsExecutor() public {
+        totalVoteAmountValue = 20;
+        firstVotes = 10;
+        secondVotes = 10;
+        proposalCount = 2;
+        setupMint(1000, 10000, 0, 1e17);
+        uint256 availableBefore = mint.rewardAvailable(address(token));
+        uint256 reservedBefore = mint.reservedAvailable(address(token));
+
+        vm.prank(address(0xCAFE));
+        vm.expectRevert(
+            abi.encodeWithSelector(IMintErrors.NotProposalExecutor.selector, address(0xCAFE), address(this))
+        );
+        mint.cancelProposalReward(address(token), 1, 1);
+
+        (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(address(token), 1, 1);
+        require(amount == 450 && status == ProposalRewardStatus.Unsettled, "unauthorized call changed state");
+
+        mint.cancelProposalReward(address(token), 1, 1);
+        (amount, status) = mint.proposalRewardSettlement(address(token), 1, 1);
+        require(amount == 450 && status == ProposalRewardStatus.Cancelled, "executor cancelled its share");
+        require(mint.totalRewardCancelled(address(token)) == 450, "cancelled ledger records the share");
+        require(mint.reservedAvailable(address(token)) == reservedBefore - 450, "cancellation releases the share");
+        require(mint.rewardAvailable(address(token)) == availableBefore + 450, "released share is available");
+
+        vm.recordLogs();
+        vm.prank(address(0xCAFE));
+        mint.cancelProposalReward(address(token), 1, 1);
+        require(vm.getRecordedLogs().length == 0, "cancelled qualified proposal is a no-op for any caller");
+        require(mint.totalRewardCancelled(address(token)) == 450, "repeat cancellation changes no ledger");
+
+        require(mint.mintProposalReward(address(token), 1, 2, address(this)) == 450, "other proposal stays payable");
+    }
+
+    function testQualifiedZeroShareStaysUnsettledForEveryone() public {
+        totalVoteAmountValue = 3;
+        firstVotes = 1;
+        secondVotes = 2;
+        proposalCount = 2;
+        setupMint(999, 1000, 0, 1e18);
+        require(mint.isProposalIdWithReward(address(token), 1, 1), "positive vote qualifies at the ceil threshold");
+
+        vm.recordLogs();
+        vm.prank(address(0xCAFE));
+        mint.cancelProposalReward(address(token), 1, 1);
+        mint.cancelProposalReward(address(token), 1, 1);
+        require(vm.getRecordedLogs().length == 0, "zero-share qualified proposals emit no cancellation");
+        (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(address(token), 1, 1);
+        require(amount == 0 && status == ProposalRewardStatus.Unsettled, "zero share remains unsettled");
+        require(mint.totalRewardCancelled(address(token)) == 0, "zero share releases nothing");
+        require(mint.reservedAvailable(address(token)) == 1, "rounding dust remains reserved");
+    }
+
+    function testLastBelowThresholdProposalKeepsRoundingDustReserved() public {
         totalVoteAmountValue = 3;
         secondVotes = 1;
         proposalCount = 3;
@@ -468,6 +525,7 @@ contract MintTest {
         setupMint(1000, 1002, 0, 1e18);
 
         require(mint.reservedAvailable(address(token)) == 2, "first vote reserves the pool");
+        vm.prank(address(0xCAFE));
         mint.cancelProposalReward(address(token), 1, 3);
         mint.cancelProposalReward(address(token), 1, 3);
         mint.cancelProposalReward(address(token), 1, 1);
@@ -476,11 +534,13 @@ contract MintTest {
             abi.encodeWithSelector(IMintErrors.ProposalRewardAlreadyCancelled.selector, address(token), 1, 3)
         );
         mint.mintProposalReward(address(token), 1, 3, address(this));
+        vm.recordLogs();
         mint.cancelProposalReward(address(token), 1, 2);
-        require(mint.totalRewardCancelled(address(token)) == 2, "final distinct proposal releases the dust");
+        require(vm.getRecordedLogs().length == 1, "only the proposal cancellation event is emitted");
+        require(mint.totalRewardCancelled(address(token)) == 0, "individual zero shares release nothing");
         (uint256 amount, ProposalRewardStatus status) = mint.proposalRewardSettlement(address(token), 1, 2);
         require(amount == 0 && status == ProposalRewardStatus.Cancelled, "round dust is not part of the proposal share");
-        require(mint.reservedAvailable(address(token)) == 0, "no locked share");
+        require(mint.reservedAvailable(address(token)) == 2, "rounding dust remains reserved");
         require(mint.proposalReward(address(token), 1) == 2, "frozen pool is preserved");
     }
 

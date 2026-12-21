@@ -63,9 +63,21 @@ proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 
 治理池非零且该轮加速权快照总量为零时，任何人可调用 `cancelUnusedBoostReward` 取消治理池中的加速部分。
 
-- **未达标提案**：轮次结束后，任何人可逐项调用 `cancelProposalReward` 取消有票但低于门槛的 Proposal 份额。零票和已达标 Proposal 不由此入口取消。每项份额按原始提案池和总票数独立向下取整。
-- **尾差释放**：当所有有票且未达标 Proposal 的票数累计处理量等于该轮总票数时，取消提案池扣除已逐项取消额度后的剩余尾差。若仍有达标 Proposal，未达标份额处理完不会取消达标份额。
-- **未领取激励**：已达标提案激励没有超时取消入口；其 Executor 未调用铸造时，对应未结预留继续占用额度。
+`cancelProposalReward` 取消成功时释放该项理论份额，记为 `Cancelled` 并发出 `ProposalRewardCancelled`。各项独立向下取整，尾差继续预留。每社区每轮最多推举 200 项提案，尾差最多为 199 个最小代币单位。
+
+## 提案结算查询
+
+`proposalRewardSettlement` 按社区、轮次和提案返回金额及 `ProposalRewardStatus`。投票期间的理论份额随票数变化。
+
+| 状态及条件 | 查询金额 | 轮次结束后调用 `cancelProposalReward` |
+| --- | --- | --- |
+| `Unsettled`，有票但未达标 | 零 | 任何人可取消，即使理论份额为零 |
+| `Unsettled`，达标且理论份额为正 | 理论份额 | 仅限 Submit 记录的 Executor，其他调用者回滚 `NotProposalExecutor` |
+| `Unsettled`，零票或达标但理论份额为零 | 零 | 直接返回，保留原状态 |
+| `Minted` | 已铸造的理论份额 | 回滚 `ProposalRewardAlreadyMinted` |
+| `Cancelled` | 已释放的理论份额，可为零 | 直接返回，避免重复释放 |
+
+`isProposalIdWithReward` 只判断得票是否达标。仅 `Unsettled` 且查询金额为正的提案可在轮次结束后铸造。已取消项再次请求铸造时回滚 `ProposalRewardAlreadyCancelled`。
 
 ## 查询、批量与原子性
 
