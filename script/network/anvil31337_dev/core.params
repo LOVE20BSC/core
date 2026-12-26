@@ -11,7 +11,7 @@ MAX_SUPPLY=1e28                         # 1e10 tokens
 # deployment order, not configured.
 # The snapshot is kept beside this file; its filename contains the immutable root.
 GENESIS_AIRDROP_MERKLE_ROOT=0x046a5d5357fd4da6986a88fb1e2baf3603375d2099ce9f46b9d6fbe333c6c404
-GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND=2   # 首币起始可领取轮，必须 >= 部署时当前轮
+GENESIS_AIRDROP_CLAIMABLE_FROM_ROUND=2   # 首币空投铸造起始轮，必须 >= 部署时当前轮
 GENESIS_AIRDROP_SNAPSHOT_URI=https://love20bsc.github.io/core/script/network/anvil31337_dev/airdrop.json
 # Root parent token is read from Router.WETH(); do not configure it here.
 

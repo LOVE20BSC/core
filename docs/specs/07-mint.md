@@ -55,7 +55,7 @@ minimumVotes = ceil(totalVoteAmount * PROPOSAL_REWARD_MIN_VOTE_RATIO / 1e18)
 proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 ```
 
-治理轮结束后，只有创建时绑定的 Executor 可为达标提案铸造激励，接收地址须非零。提案池为空或份额取整为零时不能铸造。每项提案每轮最多铸造一次，Core 不设领取期限。提案激励不增加 Launch credit。
+治理轮结束后，只有创建时绑定的 Executor 可为达标提案铸造激励，接收地址须非零。提案池为空或份额取整为零时不能铸造。每项提案每轮最多铸造一次，Core 不设铸造期限。提案激励不增加 Launch credit。
 
 ## 取消未使用预留
 
@@ -81,6 +81,6 @@ proposalIncentive = floor(proposalPool * proposalVoteAmount / totalVoteAmount)
 
 ## 查询、批量与原子性
 
-Mint 提供轮次池、累计账本、可用额度、成员 Launch credit 及激励结算预览查询，具体 ABI 见 [`IMint.sol`](../../src/interfaces/IMint.sol)。预览值按当前链上状态计算，不是之后交易的领取承诺。
+Mint 提供轮次池、累计账本、可用额度、成员 Launch credit 及激励结算预览查询，具体 ABI 见 [`IMint.sol`](../../src/interfaces/IMint.sol)。预览值按当前链上状态计算，实际铸造金额以交易执行时的链上状态为准。
 
 `mintGovRewards` 按输入轮次顺序处理多个治理轮；批次须由成员身份当前所有者调用，任一轮失败则整批回滚。激励铸造与由此产生的 Launch credit/发射次数变更必须原子完成。

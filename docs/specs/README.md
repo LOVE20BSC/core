@@ -14,7 +14,7 @@
 | 投票与快照 | [Vote](06-vote.md) |
 | 激励预留与结算 | [Mint](07-mint.md) |
 | 子币发射与次数 | [Launch / LOVE20Token](08-launch.md) |
-| Merkle 份额领取 | [AirdropDistributor](09-airdrop-distributor.md) |
+| 空投铸造（Merkle 快照） | [AirdropDistributor](09-airdrop-distributor.md) |
 
 ## 从合约查规则
 
