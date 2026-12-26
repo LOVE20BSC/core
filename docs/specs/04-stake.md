@@ -98,6 +98,8 @@ memberCap = floor(baseCap * memberGovPower / totalGovPower) * BOOST_STAKE_MULTIP
 
 从当轮起，Stake 将扣减的加速权计入社区的 `totalBoostPowerRemoved`，将扣减的治理权计入 `totalGovPowerRemoved`。此前轮次的记录、本轮已推举的提案、已投票数和 [Vote 记录的加速权快照](06-vote.md#加速质押快照)均保留。
 
+放弃加速质押时，销毁的社区代币立即计入 `totalBurnedToken`。放弃流动性质押转入的费用 LP 按实际结算进度计入累计值。每次结算时，取回并用于兑换的父代币计入 `totalParentTokenBurned`，直接取回和兑换所得的社区代币合计销毁后计入 `totalBurnedToken`。
+
 放弃流动性质押时，Stake 先按[池增值与手续费](#池增值与手续费)的规则重分类并结算符合条件的费用，再按扣减前的社区流动性质押总份额分别计算以下两项。
 
 ```text

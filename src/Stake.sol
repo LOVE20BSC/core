@@ -139,9 +139,9 @@ contract Stake is IStake {
     mapping(address => TotalStake) internal _totalStake;
     // tokenAddress => memberId => member stake state
     mapping(address => mapping(uint256 => MemberStake)) internal _memberStake;
-    // tokenAddress => cumulative community tokens burned during fee settlements
+    // tokenAddress => community tokens burned from abandoned boosts and fee settlements
     mapping(address => uint256) internal _totalBurnedToken;
-    // tokenAddress => cumulative parent tokens burned during fee settlements
+    // tokenAddress => parent tokens swapped during fee settlements, including abandoned LP
     mapping(address => uint256) internal _totalParentTokenBurned;
     StakeRoundHistoryState internal _roundHistory;
     // tokenAddress => phase of the last realised settlement; one settlement per community per phase
@@ -458,6 +458,7 @@ contract Stake is IStake {
         );
         _boostStakeAbandonInfoIndexesByMemberId[tokenAddress][memberId].push(boostStakeAbandonInfoIndex);
 
+        _totalBurnedToken[tokenAddress] += boostShares;
         ILOVE20Token(tokenAddress).burn(boostShares);
 
         // forge-lint: disable-next-item(reentrancy-events)

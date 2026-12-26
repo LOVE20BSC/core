@@ -635,8 +635,16 @@ contract StakeAbandonTest is Test {
 
     function testAbandonedLiquidityIsSettledByExistingFeeRules() external {
         _stakeLiquidity(staker, memberId, 20_000e18, 20_000e18, 3);
+        _stakeBoost(staker, memberId, 100e18, 3);
+        vm.prank(staker);
+        stake.abandonBoostStake(address(token), memberId);
+        assertEq(stake.totalBurnedToken(address(token)), 100e18, "abandoned boost burned");
+        assertEq(stake.totalParentTokenBurned(address(token)), 0, "boost uses only community tokens");
+
         vm.prank(staker);
         stake.abandonLiquidityStake(address(token), memberId);
+        assertEq(stake.totalBurnedToken(address(token)), 100e18, "converted LP pending settlement");
+        assertEq(stake.totalParentTokenBurned(address(token)), 0, "parent tokens pending settlement");
 
         uint256 feeLpAfterAbandon = _feeLp();
         uint256 pairSupplyBefore = pair.totalSupply();
@@ -651,8 +659,11 @@ contract StakeAbandonTest is Test {
         assertEq(_feeLp(), feeLpAfterAbandon - settlementUnit, "fee bucket reduced");
         (,,, uint256 totalFeeLpAfter, , , ,) = stake.totalStake(address(token));
         assertEq(totalFeeLpAfter, feeLpAfterAbandon - settlementUnit, "totalFeeLp after settlement");
-        assertGt(stake.totalBurnedToken(address(token)), 0, "community token burned");
-        assertEq(logs.length > 0, true, "settlement logs recorded");
+        FeesSettledPayload memory settled = abi.decode(_findLog(logs, FEES_SETTLED_TOPIC).data, (FeesSettledPayload));
+        assertGt(settled.tokenBurned, 0, "community token burned");
+        assertGt(settled.parentTokenBurned, 0, "parent token swapped");
+        assertEq(stake.totalBurnedToken(address(token)), 100e18 + settled.tokenBurned, "boost and LP burns");
+        assertEq(stake.totalParentTokenBurned(address(token)), settled.parentTokenBurned, "settled LP parent amount");
 
         uint256 feeAfterFirstSettlement = _feeLp();
         stake.settleFees(address(token));
