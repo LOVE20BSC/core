@@ -670,6 +670,73 @@ contract StakeAbandonTest is Test {
         assertEq(_feeLp(), feeAfterFirstSettlement, "one settlement per community per round");
     }
 
+    function _prepareWithdrawalWithFees() private {
+        _stakeLiquidity(staker, memberId, 10_000e18, 10_000e18, 1);
+        _stakeBoost(staker, memberId, 1e18, 1);
+        _stakeLiquidity(other, otherMemberId, 1000e18, 1000e18, 1);
+        vm.prank(other);
+        stake.abandonLiquidityStake(address(token), otherMemberId);
+        vm.prank(staker);
+        stake.unstake(address(token), memberId);
+        phase.setPhase(3);
+        assertEq(_feeLp(), 1000e18);
+    }
+
+    function testSettlementFailureAllowsWithdrawalAndSameRoundRetry() external {
+        _prepareWithdrawalWithFees();
+        uint256 feeBefore = _feeLp();
+        uint256 beforeToken = token.balanceOf(staker);
+        uint256 beforeParent = parent.balanceOf(staker);
+        uint256 lpBefore = pair.balanceOf(address(stake));
+        vm.mockCallRevert(address(router), abi.encodeWithSelector(router.swapExactTokensForTokens.selector), hex"1234");
+        vm.expectRevert(bytes(hex"1234"));
+        stake.settleFees(address(token));
+        assertEq(pair.balanceOf(address(stake)), lpBefore, "LP burn rolled back");
+        assertEq(_feeLp(), feeBefore);
+        assertEq(stake.totalParentTokenBurned(address(token)), 0);
+
+        vm.prank(staker);
+        stake.withdraw(address(token), memberId, type(uint256).max);
+        assertEq(token.balanceOf(staker) - beforeToken, 10_001e18);
+        assertEq(parent.balanceOf(staker) - beforeParent, 10_000e18);
+        assertEq(_feeLp(), feeBefore);
+        assertEq(stake.totalBurnedToken(address(token)), 0);
+        _assertNoMemberStake(memberId);
+        vm.clearMockedCalls();
+        uint256 unit = pair.totalSupply() * FEE_SETTLEMENT_RATIO / 1e18;
+        vm.prank(stranger);
+        stake.settleFees(address(token));
+        assertEq(_feeLp(), feeBefore - unit, "retry processes exactly one unit");
+        assertGt(stake.totalBurnedToken(address(token)), 0);
+        stake.settleFees(address(token));
+        assertEq(_feeLp(), feeBefore - unit, "one success per round");
+    }
+
+    function testAbandonLiquidityDoesNotSettleExistingFees() external {
+        _stakeLiquidity(staker, memberId, 10_000e18, 10_000e18, 1);
+        _stakeLiquidity(other, otherMemberId, 1000e18, 1000e18, 1);
+        vm.prank(other);
+        stake.abandonLiquidityStake(address(token), otherMemberId);
+        vm.prank(staker);
+        stake.abandonLiquidityStake(address(token), memberId);
+        assertEq(_feeLp(), 11_000e18, "abandon moves only the member LP");
+        assertEq(stake.totalBurnedToken(address(token)), 0);
+    }
+
+    function testMemberRedemptionFailureStillRollsBackTheWholeWithdrawal() external {
+        _prepareWithdrawalWithFees();
+        uint256 lpBefore = _totalLp();
+        bytes memory reason = abi.encodeWithSignature("Error(string)", "member redemption unavailable");
+        vm.mockCallRevert(address(pair), abi.encodeCall(pair.burn, (staker)), reason);
+        vm.prank(staker);
+        vm.expectRevert(reason);
+        stake.withdraw(address(token), memberId, type(uint256).max);
+        assertEq(pair.balanceOf(address(stake)), lpBefore);
+        assertEq(_feeLp(), 1000e18);
+        assertEq(stake.totalBurnedToken(address(token)), 0);
+        assertTrue(stake.canWithdraw(address(token), memberId));
+    }
+
     function testConvertedFeeLpBelowSettlementUnitStaysInFeeBucket() external {
         _stakeLiquidity(staker, memberId, 1e12, 1e12, 3);
         vm.prank(staker);
@@ -706,7 +773,6 @@ contract StakeAbandonTest is Test {
         }
         uint256 pairSupplyBefore = pair.totalSupply();
         uint256 stakeLpBefore = pair.balanceOf(address(stake));
-        uint256 tokenSupplyBefore = token.totalSupply();
         uint256 settlementUnit = pairSupplyBefore * FEE_SETTLEMENT_RATIO / 1e18;
         assertGt(feePreview, 0, "pool growth reclassified as fee LP");
         assertGe(feePreview, settlementUnit, "reclassified fee reaches settlement unit");
@@ -720,15 +786,13 @@ contract StakeAbandonTest is Test {
         LiquiditySnapshot memory afterState = _snapshotLiquidity(memberId);
 
         assertEq(_countLogs(logs, FEE_RECLASSIFIED_TOPIC), 1, "exactly one fee reclassification event");
-        assertEq(_countLogs(logs, FEES_SETTLED_TOPIC), 1, "exactly one fee settlement event");
+        assertEq(_countLogs(logs, FEES_SETTLED_TOPIC), 0, "abandon does not settle fees");
         assertEq(_countLogs(logs, LIQUIDITY_STAKE_ABANDONED_TOPIC), 1, "exactly one liquidity abandon event");
 
         {
             uint256 reclassifiedIndex = _logIndex(logs, FEE_RECLASSIFIED_TOPIC);
-            uint256 feesSettledIndex = _logIndex(logs, FEES_SETTLED_TOPIC);
             uint256 abandonIndex = _logIndex(logs, LIQUIDITY_STAKE_ABANDONED_TOPIC);
-            assertLt(reclassifiedIndex, feesSettledIndex, "reclassification precedes fee settlement");
-            assertLt(feesSettledIndex, abandonIndex, "fee settlement precedes liquidity abandon");
+            assertLt(reclassifiedIndex, abandonIndex, "reclassification precedes liquidity abandon");
         }
         {
             FeeReclassifiedPayload memory reclassified =
@@ -742,41 +806,22 @@ contract StakeAbandonTest is Test {
             assertEq(reclassified.pairTotalSupply, pairSupplyBefore, "reclassification pair total supply");
             assertGt(reclassified.sqrtKOfLp, 0, "reclassification sqrtK nonzero");
         }
-        {
-            FeesSettledPayload memory settled =
-                abi.decode(_findLog(logs, FEES_SETTLED_TOPIC).data, (FeesSettledPayload));
-            assertEq(settled.feeLpBurned, settlementUnit, "fee settlement LP burned");
-            assertEq(settled.totalFeeLp, feePreview - settlementUnit, "fee LP left after settlement");
-            assertGt(settled.tokenBurned, 0, "community tokens burned");
-            assertGt(settled.parentTokenBurned, 0, "parent tokens burned");
-            assertEq(settled.totalBurnedToken, stake.totalBurnedToken(address(token)), "total burned token ledger");
-            assertEq(
-                settled.totalParentTokenBurned,
-                stake.totalParentTokenBurned(address(token)),
-                "total burned parent ledger"
-            );
-            assertEq(tokenSupplyBefore - token.totalSupply(), settled.tokenBurned, "community token supply reduced");
-        }
-        assertEq(pairSupplyBefore - pair.totalSupply(), settlementUnit, "pair LP supply reduced by settlement");
-        assertEq(stakeLpBefore - pair.balanceOf(address(stake)), settlementUnit, "Stake LP balance reduced");
+        assertEq(pairSupplyBefore - pair.totalSupply(), 0, "pair LP supply unchanged");
+        assertEq(stakeLpBefore - pair.balanceOf(address(stake)), 0, "Stake LP balance unchanged");
 
         LiquidityStakeAbandonedPayload memory payload =
             abi.decode(_findLog(logs, LIQUIDITY_STAKE_ABANDONED_TOPIC).data, (LiquidityStakeAbandonedPayload));
         assertEq(payload.lpToFeeLp, expectedLpToFee, "fee growth reclassified before member LP share");
         assertEq(payload.totalLiquidityShares, 0, "liquidity shares fully removed");
         assertEq(payload.totalWithdrawableLp, 0, "withdrawable LP converted to fee");
-        assertEq(
-            payload.totalFeeLp,
-            feePreview - settlementUnit + expectedLpToFee,
-            "settled fee LP plus converted fee LP"
-        );
+        assertEq(payload.totalFeeLp, feePreview + expectedLpToFee, "fee LP plus converted fee LP");
         assertEq(payload.totalGovPower, 0, "total gov power cleared");
         assertEq(afterState.totalLiquidityShares, 0, "final total liquidity shares");
         assertEq(afterState.withdrawableLp, 0, "final withdrawable LP");
         assertEq(afterState.feeLp, payload.totalFeeLp, "final fee LP");
-        assertEq(afterState.totalLp, totalLpBefore - settlementUnit, "final total LP accounting");
-        assertEq(afterState.pairTotalSupply, pairSupplyBefore - settlementUnit, "final pair LP supply");
-        assertEq(afterState.pairStakeLp, stakeLpBefore - settlementUnit, "final pair Stake LP balance");
+        assertEq(afterState.totalLp, totalLpBefore, "final total LP accounting");
+        assertEq(afterState.pairTotalSupply, pairSupplyBefore, "final pair LP supply");
+        assertEq(afterState.pairStakeLp, stakeLpBefore, "final pair Stake LP balance");
     }
 
     // ============ Abandon history ============

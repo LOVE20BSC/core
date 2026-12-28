@@ -5,6 +5,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Pagination} from "@libs/Pagination.sol";
+import {StakeLiquidity} from "./StakeLiquidity.sol";
 import {StakeRoundHistory, StakeRoundHistoryState} from "./StakeRoundHistory.sol";
 import {IPhase} from "./interfaces/IPhase.sol";
 import {ILaunch} from "./interfaces/ILaunch.sol";
@@ -13,7 +14,6 @@ import {ILOVE20Token} from "./interfaces/ILOVE20Token.sol";
 import {IMemberNFT} from "./interfaces/IMemberNFT.sol";
 import {IUniswapV2Pair} from "./interfaces/UniswapV2/IUniswapV2Pair.sol";
 import {IUniswapV2Factory} from "./interfaces/UniswapV2/IUniswapV2Factory.sol";
-import {IUniswapV2Router02} from "./interfaces/UniswapV2/IUniswapV2Router02.sol";
 import {IVote} from "./interfaces/IVote.sol";
 import {
     IStake,
@@ -491,7 +491,7 @@ contract Stake is IStake {
         delete lastMajorStakeRound[tokenAddress][memberId];
         _roundHistory.recordUnlock(tokenAddress, round, memberId, govPowerRemoved, 0);
 
-        _settleFees(tokenAddress, pair, round);
+        _reclassifyLiquidity(tokenAddress, pair, round);
 
         TotalStake storage totals = _totalStake[tokenAddress];
         uint256 lpToFeeLp =
@@ -1138,17 +1138,11 @@ contract Stake is IStake {
         IERC20(tokenAddress).safeTransferFrom(msg.sender, address(this), added.tokenAmount);
         uint256 parentBalanceBefore = IERC20(parentTokenAddress).balanceOf(address(this));
         IERC20(parentTokenAddress).safeTransferFrom(msg.sender, address(this), added.parentTokenAmount);
-        uint256 received = IERC20(parentTokenAddress).balanceOf(address(this)) - parentBalanceBefore;
-        if (received != added.parentTokenAmount) {
-            revert InexactTokenTransfer(parentTokenAddress, added.parentTokenAmount, received);
-        }
+        StakeLiquidity.checkReceived(parentTokenAddress, address(this), parentBalanceBefore, added.parentTokenAmount);
         IERC20(tokenAddress).safeTransfer(pair, added.tokenAmount);
         parentBalanceBefore = IERC20(parentTokenAddress).balanceOf(pair);
         IERC20(parentTokenAddress).safeTransfer(pair, added.parentTokenAmount);
-        received = IERC20(parentTokenAddress).balanceOf(pair) - parentBalanceBefore;
-        if (received != added.parentTokenAmount) {
-            revert InexactTokenTransfer(parentTokenAddress, added.parentTokenAmount, received);
-        }
+        StakeLiquidity.checkReceived(parentTokenAddress, pair, parentBalanceBefore, added.parentTokenAmount);
 
         added.lpMinted = IUniswapV2Pair(pair).mint(address(this));
         if (added.lpMinted == 0) revert ZeroLiquidityMinted();
@@ -1327,7 +1321,8 @@ contract Stake is IStake {
         )
     {
         TotalStake storage totals = _totalStake[tokenAddress];
-        PairSnapshot memory snapshot = _settleFees(tokenAddress, pair, round);
+        PairSnapshot memory snapshot;
+        (snapshot, , ) = _reclassifyLiquidity(tokenAddress, pair, round);
 
         uint256 lpAmount = _withdrawableLpForShares(liquidityShares, totals.lastWithdrawableLp, totals.totalLiquidityShares);
         totals.lastWithdrawableLp -= lpAmount;
@@ -1343,7 +1338,8 @@ contract Stake is IStake {
             if (_canBurn(lpAmount, snapshot)) {
                 withdrawableLpBurned = lpAmount;
                 IERC20(pair).safeTransfer(pair, lpAmount);
-                (tokenAmount, parentTokenAmount) = _burnLp(IUniswapV2Pair(pair), tokenAddress, msg.sender);
+                (tokenAmount, parentTokenAmount) =
+                    StakeLiquidity.burnLp(IUniswapV2Pair(pair), tokenAddress, msg.sender);
             } else {
                 withdrawableLpToMember = lpAmount;
                 IERC20(pair).safeTransfer(msg.sender, lpAmount);
@@ -1354,46 +1350,25 @@ contract Stake is IStake {
         _updateSqrtKBaseline(totals, snapshot);
     }
 
-    function _burnLp(IUniswapV2Pair pairContract, address tokenAddress, address to)
-        private
-        returns (uint256 tokenAmount, uint256 parentTokenAmount)
-    {
-        address parentTokenAddress = ILOVE20Token(tokenAddress).PARENT_TOKEN_ADDRESS();
-        uint256 tokenBalanceBefore = IERC20(tokenAddress).balanceOf(to);
-        uint256 parentBalanceBefore = IERC20(parentTokenAddress).balanceOf(to);
-        // forge-lint: disable-next-line(reentrancy-no-eth)
-        (uint256 amount0, uint256 amount1) = pairContract.burn(to);
-        if (tokenAddress == pairContract.token0()) {
-            (tokenAmount, parentTokenAmount) = (amount0, amount1);
-        } else {
-            (tokenAmount, parentTokenAmount) = (amount1, amount0);
-        }
-        uint256 received = IERC20(tokenAddress).balanceOf(to) - tokenBalanceBefore;
-        if (received != tokenAmount) revert InexactTokenTransfer(tokenAddress, tokenAmount, received);
-        received = IERC20(parentTokenAddress).balanceOf(to) - parentBalanceBefore;
-        if (received != parentTokenAmount) revert InexactTokenTransfer(parentTokenAddress, parentTokenAmount, received);
-    }
-
-    function _settleFees(
-        address tokenAddress,
-        address pair,
-        uint256 round
-    ) private returns (PairSnapshot memory snapshot) {
+    function _settleFees(address tokenAddress, address pair, uint256 round) private {
+        PairSnapshot memory snapshot;
         uint256 feeLp;
         (snapshot, feeLp, ) = _reclassifyLiquidity(tokenAddress, pair, round);
 
         uint256 settlementUnit = Math.mulDiv(snapshot.effectiveSupply, FEE_SETTLEMENT_RATIO, PRECISION);
         if (settlementUnit == 0 || feeLp < settlementUnit) {
-            return snapshot;
+            return;
         }
         if (_lastSettlePhase[tokenAddress] == round) {
-            return snapshot;
+            return;
         }
         if (!_canBurn(settlementUnit, snapshot)) {
-            return snapshot;
+            return;
         }
 
-        return _realizeFees(tokenAddress, pair, settlementUnit, round);
+        _realizeFees(tokenAddress, pair, settlementUnit, round);
+        snapshot = _pairSnapshot(pair, tokenAddress);
+        _updateSqrtKBaseline(_totalStake[tokenAddress], snapshot);
     }
 
     function _canBurn(uint256 lpAmount, PairSnapshot memory snapshot) private pure returns (bool) {
@@ -1406,29 +1381,23 @@ contract Stake is IStake {
         address pair,
         uint256 processedFeeLp,
         uint256 round
-    ) private returns (PairSnapshot memory snapshot) {
+    ) private {
         TotalStake storage totals = _totalStake[tokenAddress];
         IUniswapV2Pair pairContract = IUniswapV2Pair(pair);
         _lastSettlePhase[tokenAddress] = round;
 
         IERC20(pair).safeTransfer(pair, processedFeeLp);
-        (uint256 tokenBurned, uint256 parentTokenBurned) = _burnLp(pairContract, tokenAddress, address(this));
+        (uint256 tokenBurned, uint256 parentTokenBurned) =
+            StakeLiquidity.burnLp(pairContract, tokenAddress, address(this));
 
         _totalParentTokenBurned[tokenAddress] += parentTokenBurned;
 
-        uint256 totalTokenBurned = tokenBurned;
-        if (parentTokenBurned > 0) {
-            totalTokenBurned += _swapParentTokenForToken(tokenAddress, pair, parentTokenBurned);
-        }
-        if (totalTokenBurned > 0) {
-            // forge-lint: disable-next-line(reentrancy-no-eth)
-            ILOVE20Token(tokenAddress).burn(totalTokenBurned);
-        }
+        uint256 totalTokenBurned = StakeLiquidity.swapAndBurn(
+            tokenAddress, pair, tokenBurned, parentTokenBurned, ROUTER_ADDRESS
+        );
         _totalBurnedToken[tokenAddress] += totalTokenBurned;
 
         totals.lastFeeLp -= processedFeeLp;
-        snapshot = _pairSnapshot(pair, tokenAddress);
-        _updateSqrtKBaseline(totals, snapshot);
 
         uint256 burnedTokenTotal = _totalBurnedToken[tokenAddress];
         uint256 parentTokenBurnedTotal = _totalParentTokenBurned[tokenAddress];
@@ -1444,33 +1413,6 @@ contract Stake is IStake {
             totalParentTokenBurned: parentTokenBurnedTotal,
             totalFeeLp: totals.lastFeeLp
         });
-    }
-
-    function _swapParentTokenForToken(address tokenAddress, address pair, uint256 parentTokenAmount)
-        private
-        returns (uint256 tokenAmountOut)
-    {
-        address parentTokenAddress = ILOVE20Token(tokenAddress).PARENT_TOKEN_ADDRESS();
-        address[] memory path = new address[](2);
-        path[0] = parentTokenAddress;
-        path[1] = tokenAddress;
-
-        uint256[] memory amounts = IUniswapV2Router02(ROUTER_ADDRESS).getAmountsOut(parentTokenAmount, path);
-        uint256 amountOutMin = amounts[amounts.length - 1];
-
-        // forge-lint: disable-next-line(reentrancy-no-eth)
-        IERC20(parentTokenAddress).forceApprove(ROUTER_ADDRESS, parentTokenAmount);
-        uint256 parentBalanceBefore = IERC20(parentTokenAddress).balanceOf(pair);
-        uint256 tokenBalanceBefore = IERC20(tokenAddress).balanceOf(address(this));
-        // forge-lint: disable-next-item(reentrancy-no-eth)
-        amounts = IUniswapV2Router02(ROUTER_ADDRESS).swapExactTokensForTokens(
-            parentTokenAmount, amountOutMin, path, address(this), block.timestamp
-        );
-        tokenAmountOut = amounts[amounts.length - 1];
-        uint256 received = IERC20(parentTokenAddress).balanceOf(pair) - parentBalanceBefore;
-        if (received != parentTokenAmount) revert InexactTokenTransfer(parentTokenAddress, parentTokenAmount, received);
-        received = IERC20(tokenAddress).balanceOf(address(this)) - tokenBalanceBefore;
-        if (received != tokenAmountOut) revert InexactTokenTransfer(tokenAddress, tokenAmountOut, received);
     }
 
     function _govPowerOf(MemberStake storage member) private view returns (uint256) {

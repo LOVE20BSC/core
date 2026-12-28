@@ -1030,12 +1030,14 @@ contract StakeTest {
         stake.unstake(tokenAddress, memberId3);
         phase.setPhase(3);
 
+        stake.settleFees(tokenAddress);
+
         uint256 lpBalanceBefore = pair.balanceOf(owner1);
         vm().prank(owner1);
         stake.withdraw(tokenAddress, memberId3, type(uint256).max);
 
-        require(stake.totalBurnedToken(tokenAddress) > 0, "fees must settle during withdrawal");
-        require(childToken.balanceOf(address(pair)) < pair.totalSupply(), "one LP is too small to burn after settlement");
+        require(stake.totalBurnedToken(tokenAddress) > 0, "explicit settlement completed");
+        require(childToken.balanceOf(address(pair)) < pair.totalSupply(), "fee LP settlement changed pool state");
         require(pair.balanceOf(owner1) == lpBalanceBefore + 1, "withdrawal must hand over the LP");
     }
 
@@ -3003,37 +3005,38 @@ contract StakeTest {
         require(found, "missing StakeWithdrawn");
     }
 
-    function testFeesSettledPrecedesStakeWithdrawn() external {
+    function testStakeWithdrawnDoesNotIncludeFeeSettlement() external {
         stakeAsOwner(owner1, memberId1, 10000e18, 10000e18, 10);
         childToken.transfer(address(stake), 10000e18);
         parentToken.transfer(address(stake), 10000e18);
         childToken.transfer(address(pair), 5000e18);
         parentToken.transfer(address(pair), 5000e18);
         pair.setReserves(115000e18, 115000e18);
-
         vm().prank(owner1);
         stake.unstake(address(childToken), memberId1);
         phase.setPhase(12);
-
+        uint256 burnedBefore = stake.totalBurnedToken(address(childToken));
+        uint256 parentBurnedBefore = stake.totalParentTokenBurned(address(childToken));
         vm().recordLogs();
         vm().prank(owner1);
         stake.withdraw(address(childToken), memberId1, type(uint256).max);
-
         Vm.Log[] memory logs = vm().getRecordedLogs();
-        bytes32 feesTopic = keccak256("FeesSettled(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256)");
-        bytes32 withdrawnTopic = keccak256(
-            "StakeWithdrawn(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)"
-        );
-        uint256 feesIndex = type(uint256).max;
-        uint256 withdrawnIndex = type(uint256).max;
+        bool foundWithdrawn;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter != address(stake) || logs[i].topics.length == 0) continue;
-            if (logs[i].topics[0] == feesTopic && feesIndex == type(uint256).max) feesIndex = i;
-            if (logs[i].topics[0] == withdrawnTopic && withdrawnIndex == type(uint256).max) withdrawnIndex = i;
+            require(logs[i].topics[0] != IStakeEvents.FeesSettled.selector, "withdraw must not settle fees");
+            if (logs[i].topics[0] == IStakeEvents.StakeWithdrawn.selector) foundWithdrawn = true;
         }
-        require(feesIndex != type(uint256).max, "missing FeesSettled");
-        require(withdrawnIndex != type(uint256).max, "missing StakeWithdrawn");
-        require(feesIndex < withdrawnIndex, "fees must settle before withdraw");
+        require(foundWithdrawn, "missing StakeWithdrawn");
+        require(stake.totalBurnedToken(address(childToken)) == burnedBefore, "withdraw changed burned token ledger");
+        require(
+            stake.totalParentTokenBurned(address(childToken)) == parentBurnedBefore, "withdraw changed parent burned ledger"
+        );
+
+        (,,, uint256 feeBefore,,,,) = stake.totalStake(address(childToken));
+        stake.settleFees(address(childToken));
+        (,,, uint256 feeAfter,,,,) = stake.totalStake(address(childToken));
+        require(feeAfter < feeBefore, "same-round explicit settlement succeeds");
     }
 
     struct StakesMergedPayload {

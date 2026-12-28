@@ -446,7 +446,7 @@ contract StakeDonationTest is Test {
         stake.settleFees(address(childToken));
     }
 
-    /// `withdraw` reclassifies in its settlement segment; the event must fire there too.
+    /// Withdrawal reclassifies before redeeming the member LP; the event must fire there too.
     function testFeeReclassifiedOnWithdraw() public {
         uint256 withdrawableBefore = _withdrawableLp();
         uint256 baselineSqrtK = _stakedLpSqrtK(withdrawableBefore);
@@ -764,11 +764,14 @@ contract StakeDonationTest is Test {
         (uint256 newbieMemberId,) = memberNFT.mint("orderNewbie");
         childToken.approve(address(stake), type(uint256).max);
         parentToken.approve(address(stake), type(uint256).max);
+        assertGe(_feeLp(), Math.mulDiv(pair.totalSupply(), FEE_SETTLEMENT_RATIO, 1e18), "settlement threshold");
+        vm.expectCall(address(router), abi.encodeWithSelector(router.getAmountsOut.selector), uint64(0));
         vm.recordLogs();
         stake.stakeLiquidity(address(childToken), 50_000e18, 5_000e18, 1, newbieMemberId, type(uint256).max);
         vm.stopPrank();
 
         Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(_stakeLogIndex(logs, FEES_SETTLED_TOPIC), type(uint256).max, "deposit must not settle fees");
         uint256 reclassified = _stakeLogIndex(logs, FEE_RECLASSIFIED_TOPIC);
         uint256 staked = _stakeLogIndex(logs, LIQUIDITY_STAKED_TOPIC);
         assertTrue(reclassified != type(uint256).max, "FeeReclassified missing");
@@ -776,8 +779,8 @@ contract StakeDonationTest is Test {
         assertLt(reclassified, staked, "reclassification must precede the stake event");
     }
 
-    /// A withdrawal that settles emits `FeeReclassified` before `FeesSettled` and `StakeWithdrawn`.
-    function testFeeReclassifiedPrecedesSettlementAndWithdrawal() public {
+    /// A withdrawal emits FeeReclassified before StakeWithdrawn. Fee settlement is explicit.
+    function testFeeReclassifiedPrecedesWithdrawal() public {
         vm.prank(attacker);
         childToken.transfer(address(pair), DONATION);
         pair.sync();
@@ -785,19 +788,19 @@ contract StakeDonationTest is Test {
         vm.prank(staker);
         stake.unstake(address(childToken), stakerMemberId);
         phase.setPhase(3);
+        assertGe(_feeLp(), Math.mulDiv(pair.totalSupply(), FEE_SETTLEMENT_RATIO, 1e18), "settlement threshold");
+        vm.expectCall(address(router), abi.encodeWithSelector(router.getAmountsOut.selector), uint64(0));
         vm.recordLogs();
         vm.prank(staker);
         stake.withdraw(address(childToken), stakerMemberId, type(uint256).max);
 
         Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(_stakeLogIndex(logs, FEES_SETTLED_TOPIC), type(uint256).max, "withdraw must not settle fees");
         uint256 reclassified = _stakeLogIndex(logs, FEE_RECLASSIFIED_TOPIC);
-        uint256 settled = _stakeLogIndex(logs, FEES_SETTLED_TOPIC);
         uint256 withdrawn = _stakeLogIndex(logs, STAKE_WITHDRAWN_TOPIC);
         assertTrue(reclassified != type(uint256).max, "FeeReclassified missing");
-        assertTrue(settled != type(uint256).max, "FeesSettled missing");
         assertTrue(withdrawn != type(uint256).max, "StakeWithdrawn missing");
-        assertLt(reclassified, settled, "reclassification must precede settlement");
-        assertLt(settled, withdrawn, "settlement must precede withdrawal");
+        assertLt(reclassified, withdrawn, "reclassification must precede withdrawal");
     }
 
     /// Where the reclassified growth LP goes: an unrelated LP holder's position is valued across
@@ -915,7 +918,7 @@ contract StakeDonationTest is Test {
         assertTrue(fold.seenFeeReclassified, "FeeReclassified missing");
         assertTrue(fold.seenLiquidityStaked, "LiquidityStaked missing");
         assertTrue(fold.seenStakeWithdrawn, "StakeWithdrawn missing");
-        assertTrue(fold.seenFeesSettled, "FeesSettled missing");
+        assertTrue(fold.seenFeesSettled, "explicit settleFees missing");
         assertEq(fold.fee, _feeLp(), "fee ledger mismatch");
         assertEq(fold.withdrawable, _withdrawableLp(), "withdrawable ledger mismatch");
     }

@@ -62,7 +62,9 @@ feeLpNew = accountedLp - withdrawableLpNew
 settlementUnit = floor(effectiveSupply * FEE_SETTLEMENT_RATIO / 1e18)
 ```
 
-结算单位为正、费用 LP 足够、该轮未结算，且该 LP 按两侧储备均可取得非零资产时，Stake 销毁一个结算单位的费用 LP。`FEE_SETTLEMENT_RATIO` 须大于零且不超过 `2.5e15`。取回的社区 Token 与父 Token 中，父 Token 经 Router 换成社区 Token；社区 Token 合计后销毁。费用 LP 不足阈值或两侧产出不足时不实际结算，费用保留供之后轮次处理。实际结算中 Pair、Router 或 Token 操作失败则整笔回滚。
+结算单位为正、费用 LP 足够、该轮未结算，且该 LP 按两侧储备均可取得非零资产时，Stake 销毁一个结算单位的费用 LP。`FEE_SETTLEMENT_RATIO` 须大于零且不超过 `2.5e15`。取回的社区 Token 与父 Token 中，父 Token 经 Router 换成社区 Token；社区 Token 合计后销毁。
+
+费用 LP 不足阈值或两侧产出不足时，费用留在账本内。Pair、Router 或 Token 操作失败时，`settleFees` 整笔回滚，包括本次重分类。未达到结算条件或结算失败均不占用当轮的成功次数，任何地址都可以在同一轮再次调用。
 
 ## 加速质押
 
@@ -85,7 +87,11 @@ memberCap = floor(baseCap * memberGovPower / totalGovPower) * BOOST_STAKE_MULTIP
 
 申请者必须等待承诺轮数完整经过。若在 Phase `R` 申请、承诺期为 `P`，只有 `currentPhase > R + P` 才能提取；等于边界的 Phase 仍不能提取。提取须由当前 NFT 所有人发起，同一操作归还流动性和加速资产；NFT 转移不重置等待期。
 
-提取的可提取 LP 按份额比例向下取整。若结果为零，成员仍可完成退出并取回加速代币，未分配的 LP 尾差保留给其余仓位。若 LP 数量非零且池两侧都能产出非零 Token，则烧毁 LP、返还两种 Token；若一侧按 Pair 取整会为零，则将 LP 原样转给成员，由成员自行退出 Pair，避免整笔退出永久失败。实际手续费结算若失败则整个提取回滚。
+提取的可提取 LP 按份额比例向下取整。若结果为零，成员仍可完成退出并取回加速代币，未分配的 LP 尾差保留给其余仓位。若 LP 数量非零且池两侧都能产出非零 Token，则烧毁 LP、返还两种 Token；若一侧按 Pair 取整会为零，则将 LP 原样转给成员，由成员自行退出 Pair，避免整笔退出永久失败。
+
+提取先完成费用 LP 重分类，然后按成员份额取回资产。提取路径不执行费用 LP 销毁、父币兑换或社区 Token 销毁，也不为费用处理预留 Gas。费用 LP 留在账本内，由任何人通过 `settleFees` 在合适的时间主动结算。
+
+成员 LP 赎回、实际到账校验、加速资产转出、Pair 快照或重分类自身失败时，整个提取回滚。
 
 ## 放弃质押
 
@@ -100,10 +106,10 @@ memberCap = floor(baseCap * memberGovPower / totalGovPower) * BOOST_STAKE_MULTIP
 
 放弃加速质押时，销毁的社区代币立即计入 `totalBurnedToken`。放弃流动性质押转入的费用 LP 按实际结算进度计入累计值。每次结算时，取回并用于兑换的父代币计入 `totalParentTokenBurned`，直接取回和兑换所得的社区代币合计销毁后计入 `totalBurnedToken`。
 
-放弃流动性质押时，Stake 先按[池增值与手续费](#池增值与手续费)的规则重分类并结算符合条件的费用，再按扣减前的社区流动性质押总份额分别计算以下两项。
+放弃流动性质押时，Stake 先按[池增值与手续费](#池增值与手续费)的规则重分类，不在该操作中执行费用销毁，再按扣减前的社区流动性质押总份额分别计算以下两项。
 
 ```text
-转入费用的 LP = floor(结算后可提取 LP 总量 × 放弃份额 / 社区总份额)
+转入费用的 LP = floor(重分类后的可提取 LP 总量 × 放弃份额 / 社区总份额)
 扣减的流动性本金 = floor(社区流动性本金 × 放弃份额 / 社区总份额)
 ```
 
@@ -127,4 +133,4 @@ Stake 按社区分别追加两类放弃记录。每笔记录包含治理轮、�
 
 ## 接口与历史查询
 
-质押、查询、事件和错误 ABI 见 [`IStake.sol`](../../src/interfaces/IStake.sol)。治理历史库 `StakeRoundHistory` 的记录用于提供成员与社区的按轮时点值，不改变此处的规则语义。
+质押、查询、事件和错误 ABI 见 [`IStake.sol`](../../src/interfaces/IStake.sol)。治理历史库 `StakeRoundHistory` 提供成员与社区的按轮时点值。`StakeLiquidity` 内部库复用 LP 赎回、精确到账校验和兑换销毁逻辑，编译进 Stake，部署时无需链接库地址。费用 LP 重分类仍保留在 Stake 内，因为它直接维护 Stake 的账本基线并发出重分类事件。

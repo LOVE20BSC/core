@@ -22,7 +22,7 @@
 | --- | --- |
 | `MemberNFT` | [MemberNFT](02-member-nft.md) |
 | `Phase` | [Phase](03-phase.md) |
-| `Stake`、`StakeRoundHistory` | [Stake](04-stake.md) |
+| `Stake`、`StakeRoundHistory`、`StakeLiquidity` | [Stake](04-stake.md) |
 | `Submit` | [Submit](05-submit.md) |
 | `Vote` | [Vote](06-vote.md) |
 | `Mint` | [Mint](07-mint.md) |

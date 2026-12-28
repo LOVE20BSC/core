@@ -220,7 +220,7 @@ contract DeployCore is CheckSnapshot {
 
         // DEX dependencies must be deployed contracts from the same deployment. The root parent
         // token is read from Router.WETH() and not registered again in core.params. The Factory is
-        // used by Launch/Stake to create pools and the Router by the withdrawal swap; a mismatch
+        // used by Launch/Stake to create pools and the Router by the fee settlement swap; a mismatch
         // between them does not revert during simulation and would broadcast 9 contracts for
         // nothing (21_check.sh would only catch it afterwards).
         require(config.dexConfig.pairFactory.code.length != 0, "Factory must be a deployed contract");

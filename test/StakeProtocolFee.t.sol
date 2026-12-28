@@ -646,7 +646,7 @@ contract StakeProtocolFeeTest is Test {
 
     /// @notice Fuzzes withdrawal outcomes with small amounts and protocol fees enabled, including
     ///         values near Pair's minimum-output rounding boundary.
-    function testFuzzMemberWithdrawSelfHealsThroughSettlement(uint96 deposit, uint64 growth) public {
+    function testFuzzMemberWithdrawDoesNotRequireFeeSettlement(uint96 deposit, uint64 growth) public {
         deposit = uint96(bound(deposit, 1, 1e12));
         growth = uint64(bound(growth, 1, 1e15));
 
@@ -654,7 +654,7 @@ contract StakeProtocolFeeTest is Test {
         vm.prank(alice);
         stake.stakeLiquidity(address(child), deposit, deposit, 1, aliceId, type(uint256).max);
         (uint256 shares,,,,,,) = stake.memberStake(address(child), aliceId);
-        if (shares == 0) return;
+        assertGt(shares, 0, "deposit must open a position");
 
         vm.prank(alice);
         stake.unstake(address(child), aliceId);
@@ -664,17 +664,10 @@ contract StakeProtocolFeeTest is Test {
         child.transfer(address(pair), growth);
         pair.sync();
 
-        // `withdraw` either completes and clears the position or reports the failure for review.
         vm.prank(alice);
-        try stake.withdraw(address(child), aliceId, type(uint256).max) {
-            (uint256 left,,,,,,) = stake.memberStake(address(child), aliceId);
-            assertEq(left, 0, "position cleared");
-        } catch (bytes memory reason) {
-            console.logBytes(reason);
-            console.log("deposit / growth:", deposit, growth);
-            (uint112 rr0, uint112 rr1,) = pair.getReserves();
-            console.log("reserves:", rr0, rr1);
-        }
+        stake.withdraw(address(child), aliceId, type(uint256).max);
+        (uint256 left,,,,,,) = stake.memberStake(address(child), aliceId);
+        assertEq(left, 0, "position cleared");
     }
 
     /// @notice Inspect settlement-unit rounding with a very small reserve while protocol fees are
@@ -700,13 +693,14 @@ contract StakeProtocolFeeTest is Test {
         console.log("burn denominator inflated  :", supply + feeLiquidity);
     }
 
-    /// @notice THE decisive question: Stake's design is "strip all LP yield, burn it, return the
-    ///         principal". If `feeTo != 0`, is the returned principal still whole?
-    ///         Growth here is a *proportional* donation, so the pool price does not move and the
-    ///         deposited/returned amounts are directly comparable token-for-token.
+    /// @dev Compare both assets at a constant price. Only reclassification runs during withdrawal.
     function _principalRoundTrip(bool feeOn, uint16 growthBps) internal returns (uint256 childRatio, uint256 parentRatio) {
         _deploy(feeOn, 100_000e18);
 
+        return _principalAfterGrowth(growthBps);
+    }
+
+    function _principalAfterGrowth(uint16 growthBps) internal returns (uint256 childRatio, uint256 parentRatio) {
         uint256 childBefore = child.balanceOf(alice);
         uint256 parentBefore = parent.balanceOf(alice);
         _stake(alice, aliceId, 20_000e18, 20_000e18);
@@ -744,12 +738,12 @@ contract StakeProtocolFeeTest is Test {
         console.log("feeTo != 0  child/parent returned (1e18):", onChild, onParent);
         console.log("feeTo == 0  child/parent returned (1e18):", offChild, offParent);
 
-        assertApproxEqRel(offChild, 1e18, 1e15, "feeOff returns the child principal whole");
-        assertApproxEqRel(offParent, 1e18, 1e15, "feeOff returns the parent principal whole");
+        assertApproxEqAbs(offChild, 1e18, 1, "feeOff returns the child principal whole");
+        assertApproxEqAbs(offParent, 1e18, 1, "feeOff returns the parent principal whole");
         // With the pending protocol fee counted in the denominator, the treasury's LP share does
         // not reduce the staker's principal claim.
-        assertApproxEqRel(onChild, 1e18, 1e15, "feeOn returns the child principal whole too");
-        assertApproxEqRel(onParent, 1e18, 1e15, "feeOn returns the parent principal whole too");
+        assertApproxEqAbs(onChild, 1e18, 1, "feeOn returns the child principal whole too");
+        assertApproxEqAbs(onParent, 1e18, 1, "feeOn returns the parent principal whole too");
     }
 
     // ================================================= 2. fee ledger accounting
@@ -1090,60 +1084,20 @@ contract StakeProtocolFeeTest is Test {
         }
     }
 
-    /// @notice DECISIVE: a V2 fork whose `_mintFee` uses a different coefficient than Uniswap's 5.
-    ///         Stake predicts with 5. Does the principal still come back whole?
+    /// @notice Hold the Pair and its protocol fee fixed while changing only Stake's prediction.
     function testPrincipalOnAForkWithADifferentCoefficient() public {
-        uint16 bps = 1000; // 10% sqrt(k) growth, price-neutral
+        _deployWithCoefficient(true, 100_000e18, 3);
+        (uint256 matchedChild, uint256 matchedParent) = _principalAfterGrowth(1000);
 
-        // Uniswap-style fork (c=5): prediction matches, principal whole.
-        (uint256 uniOff,) = _principalRoundTripOnCoefficient(false, bps, 5);
-        (uint256 uniOn,) = _principalRoundTripOnCoefficient(true, bps, 5);
-        console.log("c=5 (Uniswap) feeOff / feeOn (1e18):", uniOff, uniOn);
-
-        // Pancake-style fork (c=3): Stake still predicts with 5.
-        (uint256 pcOff,) = _principalRoundTripOnCoefficient(false, bps, 3);
-        (uint256 pcOn,) = _principalRoundTripOnCoefficient(true, bps, 3);
-        console.log("c=3 (Pancake) feeOff / feeOn (1e18):", pcOff, pcOn);
-
-        // The control itself is slightly below 1e18 because the settlement burn is the intended
-        // destruction of yield; the meaningful comparison is feeOn vs feeOff at the SAME growth.
-        assertApproxEqRel(uniOn, uniOff, 1e12, "c=5: prediction matches, no principal is lost");
-        // On c=3 Stake predicts with 5, so it under-predicts the treasury's cut and eats principal.
-        assertLt(pcOn, pcOff, "c=3: principal IS lost when the coefficient is wrong");
-        console.log("c=5 principal loss vs control (1e18):", uniOff - uniOn);
-        console.log("c=3 principal loss vs control (1e18):", pcOff - pcOn);
-    }
-
-    function _principalRoundTripOnCoefficient(bool feeOn, uint16 growthBps, uint256 coefficient)
-        internal
-        returns (uint256 childRatio, uint256 parentRatio)
-    {
-        _deployWithCoefficient(feeOn, 100_000e18, coefficient);
-
-        uint256 childBefore = child.balanceOf(alice);
-        uint256 parentBefore = parent.balanceOf(alice);
-        _stake(alice, aliceId, 20_000e18, 20_000e18);
-        uint256 childIn = childBefore - child.balanceOf(alice);
-        uint256 parentIn = parentBefore - parent.balanceOf(alice);
-
-        (uint112 r0, uint112 r1,) = pair.getReserves();
-        uint256 g0 = uint256(r0) * growthBps / 10_000;
-        uint256 g1 = uint256(r1) * growthBps / 10_000;
-        child.mint(address(this), g0);
-        parent.mint(address(this), g1);
-        child.transfer(address(pair), g0);
-        parent.transfer(address(pair), g1);
-        pair.sync();
-
-        vm.prank(alice);
-        stake.unstake(address(child), aliceId);
-        phase.setPhase(3);
-        uint256 c0 = child.balanceOf(alice);
-        uint256 p0 = parent.balanceOf(alice);
-        vm.prank(alice);
-        stake.withdraw(address(child), aliceId, type(uint256).max);
-        childRatio = (child.balanceOf(alice) - c0) * 1e18 / childIn;
-        parentRatio = (parent.balanceOf(alice) - p0) * 1e18 / parentIn;
+        _deployWithCoefficient(true, 100_000e18, 3);
+        _setCoefficient(5);
+        (uint256 wrongChild, uint256 wrongParent) = _principalAfterGrowth(1000);
+        // At 10% price-neutral growth, predicting c=5 instead of c=3 returns 129/130 of principal.
+        uint256 expected = uint256(1e18) * 129 / 130;
+        assertApproxEqAbs(wrongChild, expected, 1, "child with mismatched split");
+        assertApproxEqAbs(wrongParent, expected, 1, "parent with mismatched split");
+        assertLt(wrongChild, matchedChild);
+        assertLt(wrongParent, matchedParent);
     }
 
     /// @notice Cumulative check: if the reclassification over-strips by the treasury's share, the
@@ -1191,28 +1145,14 @@ contract StakeProtocolFeeTest is Test {
         }
     }
 
-    /// @notice With the coefficient configured to match the fork, the principal is preserved even on
-    ///         a c=3 (Pancake-style) DEX. This is what `PROTOCOL_FEE_COEFFICIENT` exists for.
+    /// @notice A matching LP/protocol split preserves both sides on a c=3 (Pancake-style) DEX.
     function testCorrectCoefficientPreservesPrincipalOnAPancakeStyleFork() public {
-        uint16 bps = 1000;
-
-        // c=3 pair + Stake configured with 3: prediction matches.
         _deployWithCoefficient(false, 100_000e18, 3);
-        uint256 offRatio = _principalAfterGrowth(bps);
-
+        (uint256 offChild, uint256 offParent) = _principalAfterGrowth(1000);
         _deployWithCoefficient(true, 100_000e18, 3);
-        _setCoefficient(3);
-        uint256 onRatio = _principalAfterGrowth(bps);
-
-        console.log("c=3 pair, Stake c=3 -> feeOff / feeOn (1e18):", offRatio, onRatio);
-        assertApproxEqRel(onRatio, offRatio, 1e12, "matching coefficient: no principal loss");
-
-        // Same pair, Stake configured with the wrong 5: principal is lost.
-        _deployWithCoefficient(true, 100_000e18, 3);
-        _setCoefficient(5);
-        uint256 wrongRatio = _principalAfterGrowth(bps);
-        console.log("c=3 pair, Stake c=5 -> feeOn (1e18)        :", wrongRatio);
-        assertLt(wrongRatio, offRatio, "wrong coefficient: principal is lost");
+        (uint256 onChild, uint256 onParent) = _principalAfterGrowth(1000);
+        assertApproxEqAbs(onChild, offChild, 1, "child with matching split");
+        assertApproxEqAbs(onParent, offParent, 1, "parent with matching split");
     }
 
     function _setCoefficient(uint256 c) internal {
@@ -1239,32 +1179,6 @@ contract StakeProtocolFeeTest is Test {
         child.approve(address(stake), type(uint256).max);
         vm.prank(alice);
         parent.approve(address(stake), type(uint256).max);
-    }
-
-    function _principalAfterGrowth(uint16 growthBps) internal returns (uint256 ratio) {
-        uint256 childBefore = child.balanceOf(alice);
-        uint256 parentBefore = parent.balanceOf(alice);
-        _stake(alice, aliceId, 20_000e18, 20_000e18);
-        uint256 childIn = childBefore - child.balanceOf(alice);
-        uint256 parentIn = parentBefore - parent.balanceOf(alice);
-
-        (uint112 r0, uint112 r1,) = pair.getReserves();
-        uint256 g0 = uint256(r0) * growthBps / 10_000;
-        uint256 g1 = uint256(r1) * growthBps / 10_000;
-        child.mint(address(this), g0);
-        parent.mint(address(this), g1);
-        child.transfer(address(pair), g0);
-        parent.transfer(address(pair), g1);
-        pair.sync();
-
-        vm.prank(alice);
-        stake.unstake(address(child), aliceId);
-        phase.setPhase(3);
-        uint256 c0 = child.balanceOf(alice);
-        uint256 p0 = parent.balanceOf(alice);
-        vm.prank(alice);
-        stake.withdraw(address(child), aliceId, type(uint256).max);
-        ratio = ((child.balanceOf(alice) - c0) * 1e18 / childIn + (parent.balanceOf(alice) - p0) * 1e18 / parentIn) / 2;
     }
 
     /// @notice The coefficient's meaning, verified against the real pair rather than derived on paper:
