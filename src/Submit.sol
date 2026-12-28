@@ -51,11 +51,6 @@ contract Submit is ISubmit {
         return IPhase(PHASE_ADDRESS).currentPhase();
     }
 
-    function _checkedRound(uint256 expectedRound) private view returns (uint256 round) {
-        round = currentRound();
-        if (round != expectedRound) revert RoundNotCurrent(expectedRound, round);
-    }
-
     // forge-lint: disable-next-item(missing-zero-check)
     constructor(
         address phaseAddress,
@@ -125,7 +120,7 @@ contract Submit is ISubmit {
         uint256 expectedRound
     ) external onlyMemberOwner(memberId) returns (uint256 proposalId) {
         _checkProposalBody(proposalBody);
-        uint256 round = _checkedRound(expectedRound);
+        uint256 round = _checkExpectedRound(expectedRound);
         _checkSubmitPower(tokenAddress, round, memberId);
         _checkSubmitterQuota(tokenAddress, round, memberId);
 
@@ -147,7 +142,7 @@ contract Submit is ISubmit {
         uint256 expectedRound
     ) external onlyMemberOwner(memberId) {
         _checkExistingProposal(tokenAddress, proposalId);
-        uint256 round = _checkedRound(expectedRound);
+        uint256 round = _checkExpectedRound(expectedRound);
         _checkSubmitPower(tokenAddress, round, memberId);
         if (isSubmitted(tokenAddress, round, proposalId)) {
             revert ProposalAlreadySubmitted(tokenAddress, round, proposalId);
@@ -286,6 +281,11 @@ contract Submit is ISubmit {
         uint256 proposalId
     ) external view returns (uint256 submitterId) {
         return _submitterIdByProposalId[tokenAddress][round][proposalId];
+    }
+
+    function _checkExpectedRound(uint256 expectedRound) private view returns (uint256 round) {
+        round = currentRound();
+        if (round != expectedRound) revert RoundNotCurrent(expectedRound, round);
     }
 
     function _checkProposalBody(ProposalBody calldata proposalBody) internal view {
