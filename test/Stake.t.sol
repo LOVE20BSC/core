@@ -3017,6 +3017,8 @@ contract StakeTest {
         phase.setPhase(12);
         uint256 burnedBefore = stake.totalBurnedToken(address(childToken));
         uint256 parentBurnedBefore = stake.totalParentTokenBurned(address(childToken));
+        (,,, uint256 previewedFeeLp,,,,) = stake.totalStake(address(childToken));
+        require(previewedFeeLp >= pair.totalSupply() * FEE_SETTLEMENT_RATIO / 1e18, "fees cover a settlement unit");
         vm().recordLogs();
         vm().prank(owner1);
         stake.withdraw(address(childToken), memberId1, type(uint256).max);
@@ -3034,6 +3036,7 @@ contract StakeTest {
         );
 
         (,,, uint256 feeBefore,,,,) = stake.totalStake(address(childToken));
+        require(feeBefore == previewedFeeLp, "withdraw must preserve the full reclassified fee LP");
         stake.settleFees(address(childToken));
         (,,, uint256 feeAfter,,,,) = stake.totalStake(address(childToken));
         require(feeAfter < feeBefore, "same-round explicit settlement succeeds");
