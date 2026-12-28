@@ -24,15 +24,14 @@ interface TestVm {
     function stopPrank() external;
     function warp(uint256) external;
     function roll(uint256) external;
+    function snapshotState() external returns (uint256);
+    function revertToState(uint256 snapshotId) external returns (bool);
     function expectRevert(bytes calldata) external;
     function getNonce(address) external view returns (uint256);
     function computeCreateAddress(address, uint256) external view returns (address);
 }
 
-/// @title MintRealIntegration - Real contract integration tests with mathematical model verification
-/// @notice Tests Mint with actual Phase/Vote/Submit/Stake/Launch contracts
-/// @dev The full-flow and cross-round examples are verified against TEST_MATH_MODEL.md
-contract MintRealIntegrationTest {
+abstract contract MintIntegrationFixture {
     TestVm constant vm = TestVm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
     // Test constants - from mathematical model
@@ -63,9 +62,6 @@ contract MintRealIntegrationTest {
     Stake public stake;
     Launch public launch;
 
-    // Mock external dependencies
-    MockUniswapV2Factory public factory;
-    MockUniswapV2Router public router;
     LOVE20Token public rootToken;
 
     // Test accounts
@@ -77,7 +73,7 @@ contract MintRealIntegrationTest {
     // First token created by Launch
     LOVE20Token public token;
 
-    function setUp() public {
+    function _deployCore(address pairFactory, address swapRouter) internal {
         // ========== Phase 1: Deploy all contracts (new) ==========
 
         // Deploy Phase (constructor, no dependencies)
@@ -88,10 +84,6 @@ contract MintRealIntegrationTest {
             10,    // adjustThreshold
             50     // syncObservationLimit
         );
-
-        // Deploy mock external dependencies
-        factory = new MockUniswapV2Factory();
-        router = new MockUniswapV2Router();
 
         // Deploy root parent token
         rootToken = new LOVE20Token(
@@ -116,7 +108,7 @@ contract MintRealIntegrationTest {
             mintAddress: predictedMint,
             memberNFTAddress: predictedMemberNFT,
             rootParentTokenAddress: address(rootToken),
-            pairFactoryAddress: address(factory),
+            pairFactoryAddress: pairFactory,
             distributor: distributor,
             launchCountThresholdRatio: 1e16,           // 1% for launch count
             maxLaunchCount: 1000,
@@ -145,7 +137,7 @@ contract MintRealIntegrationTest {
                 address(memberNFT),
                 predictedVote,
                 address(launch),
-                DexConfig({router: address(router), pairFactory: address(factory), swapFeeForLpRatio: 2500000000000000, swapFeeForProtocolRatio: 500000000000000}),
+                DexConfig({router: swapRouter, pairFactory: pairFactory, swapFeeForLpRatio: 2500000000000000, swapFeeForProtocolRatio: 500000000000000}),
                 1,
                 // promisedWaitingPhasesMin
             100,
@@ -255,7 +247,7 @@ contract MintRealIntegrationTest {
     }
 
     /// @notice Setup: Vote in a round
-    function _voteInRound(uint256 /* round */, uint256 proposalId, uint256 votes1, uint256 votes2) internal {
+    function _voteInRound(uint256 round, uint256 proposalId, uint256 votes1, uint256 votes2) internal {
         uint256[] memory proposalIds = new uint256[](1);
         proposalIds[0] = proposalId;
 
@@ -263,13 +255,13 @@ contract MintRealIntegrationTest {
         uint256[] memory amounts1 = new uint256[](1);
         amounts1[0] = votes1;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, amounts1, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, amounts1, new bytes[](0), round);
 
         // Member2 votes
         uint256[] memory amounts2 = new uint256[](1);
         amounts2[0] = votes2;
         vm.prank(member2);
-        vote.vote(address(token), 2, proposalIds, amounts2, new bytes[](0));
+        vote.vote(address(token), 2, proposalIds, amounts2, new bytes[](0), round);
     }
 
     /// @notice Mathematical model: Calculate expected vote reward
@@ -333,6 +325,59 @@ contract MintRealIntegrationTest {
     function assertEq(bytes memory a, bytes memory b, string memory message) internal pure {
         require(keccak256(a) == keccak256(b), message);
     }
+}
+
+/// @title MintRealIntegration - Real contract integration tests with mathematical model verification
+/// @notice Tests Mint with actual Phase/Vote/Submit/Stake/Launch contracts
+/// @dev The full-flow and cross-round examples are verified against TEST_MATH_MODEL.md
+contract MintRealIntegrationTest is MintIntegrationFixture {
+    function setUp() public {
+        _deployCore(address(new MockUniswapV2Factory()), address(new MockUniswapV2Router()));
+    }
+
+    function _beforeLaunchCreditClaims(uint256 votes2) private returns (uint256) {
+        uint256 round = _advanceToProposalRoundWithStake();
+        ProposalBody memory body = ProposalBody("Credit", "", member1, ExecutorMode.NoCallback, "");
+        vm.prank(member1);
+        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, "", round);
+        _voteInRound(round, proposalId, 100, votes2);
+        vm.roll(block.number + BLOCKS_PER_ROUND);
+        return vm.snapshotState();
+    }
+
+    function _claimInOrder(uint256 first, uint256 second) private {
+        address firstOwner = memberNFT.ownerOf(first);
+        address secondOwner = memberNFT.ownerOf(second);
+        vm.prank(firstOwner);
+        mint.mintGovReward(address(token), 1, first, firstOwner);
+        vm.prank(secondOwner);
+        mint.mintGovReward(address(token), 1, second, secondOwner);
+    }
+
+    function testEqualRewardsUseTheSupplyBeforeEachClaimForLaunchCredit() external {
+        uint256 beforeClaims = _beforeLaunchCreditClaims(100);
+        uint256 balanceBefore = token.balanceOf(member1);
+        _claimInOrder(1, 2);
+        assertEq(token.balanceOf(member1) - balanceBefore, 23_750, "reward when first");
+        assertEq(mint.launchCredit(address(token), 1), 4750, "threshold 9500");
+        assertEq(mint.launchCredit(address(token), 2), 5224, "threshold 9263");
+        assertTrue(vm.revertToState(beforeClaims), "restore identical votes and supply");
+        _claimInOrder(2, 1);
+        assertEq(token.balanceOf(member1) - balanceBefore, 23_750, "reward when second");
+        assertEq(mint.launchCredit(address(token), 2), 4750, "first credit follows order");
+        assertEq(mint.launchCredit(address(token), 1), 5224, "second credit follows order");
+        assertEq(launch.remainingLaunchCount(address(token), 1), 2, "member one count");
+        assertEq(launch.remainingLaunchCount(address(token), 2), 2, "member two count");
+    }
+
+    function testChangingOnlyClaimOrderCanChangeTheLaunchCount() external {
+        uint256 beforeClaims = _beforeLaunchCreditClaims(153);
+        _claimInOrder(1, 2);
+        assertEq(launch.remainingLaunchCount(address(token), 1), 1, "18774 / 9500");
+        assertTrue(vm.revertToState(beforeClaims), "restore identical votes and supply");
+        _claimInOrder(2, 1);
+        assertEq(launch.remainingLaunchCount(address(token), 1), 2, "18774 / 9213");
+    }
 
     // ==================== Executor acceptance paths ====================
 
@@ -376,7 +421,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            scenario.round
         );
 
         vm.prank(member2);
@@ -390,7 +436,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            scenario.round
         );
 
         uint256[] memory proposalIds = new uint256[](2);
@@ -401,13 +448,13 @@ contract MintRealIntegrationTest {
         member1Votes[0] = 60;
         member1Votes[1] = 40;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, member1Votes, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, member1Votes, new bytes[](0), scenario.round);
 
         uint256[] memory member2Votes = new uint256[](2);
         member2Votes[0] = 40;
         member2Votes[1] = 20;
         vm.prank(member2);
-        vote.vote(address(token), 2, proposalIds, member2Votes, new bytes[](0));
+        vote.vote(address(token), 2, proposalIds, member2Votes, new bytes[](0), scenario.round);
 
         assertEq(contractExecutor.callbackCount(), 0, "NoCallback must not enter executor hooks");
         assertEq(
@@ -527,7 +574,8 @@ contract MintRealIntegrationTest {
                     executorMode: ExecutorMode.Callback,
                     creationData: creationData
                 }),
-                firstSubmitData
+                firstSubmitData,
+                submitRound
             );
 
             (address executorAddress, ExecutorMode executorMode) =
@@ -562,7 +610,7 @@ contract MintRealIntegrationTest {
             voteRound = phase.currentPhase();
             bytes memory laterSubmitData = hex"212223";
             vm.prank(member1);
-            submit.submit(address(token), 1, proposalId, laterSubmitData);
+            submit.submit(address(token), 1, proposalId, laterSubmitData, voteRound);
             assertEq(executor.submitCallCount(), 2, "resubmit callback count");
             _assertCallbackCall(
                 executor.latestSubmittedCall(),
@@ -585,7 +633,7 @@ contract MintRealIntegrationTest {
             bytes[] memory voteData = new bytes[](1);
             voteData[0] = hex"31323334";
             vm.prank(member1);
-            vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+            vote.vote(address(token), 1, proposalIds, voteAmounts, voteData, voteRound);
 
             _assertCallbackCall(
                 executor.votedCall(),
@@ -617,7 +665,7 @@ contract MintRealIntegrationTest {
         });
         vm.prank(member1);
         vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.CreateCallbackRejected.selector));
-        submit.submitNewProposal(address(token), 1, body, hex"02");
+        submit.submitNewProposal(address(token), 1, body, hex"02", round);
 
         (, uint256 proposalCount) = submit.proposalIds(address(token), 0, 0, false);
         assertEq(proposalCount, 0, "failed create leaves no proposal");
@@ -626,7 +674,7 @@ contract MintRealIntegrationTest {
 
         executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
         vm.prank(member1);
-        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"02");
+        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"02", round);
         assertEq(proposalId, 1, "create retry uses rolled-back id and quota");
         assertEq(executor.createCallCount(), 1, "retry reaches create callback");
     }
@@ -645,7 +693,7 @@ contract MintRealIntegrationTest {
         });
         vm.prank(member1);
         vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.SubmitCallbackRejected.selector));
-        submit.submitNewProposal(address(token), 1, body, hex"04");
+        submit.submitNewProposal(address(token), 1, body, hex"04", round);
 
         (, uint256 proposalCount) = submit.proposalIds(address(token), 0, 0, false);
         assertEq(proposalCount, 0, "failed submit leaves no proposal");
@@ -655,7 +703,7 @@ contract MintRealIntegrationTest {
 
         executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
         vm.prank(member1);
-        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"04");
+        uint256 proposalId = submit.submitNewProposal(address(token), 1, body, hex"04", round);
         assertEq(proposalId, 1, "submit retry uses rolled-back id and quota");
     }
 
@@ -674,7 +722,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.Callback,
                 creationData: ""
             }),
-            ""
+            "",
+            round
         );
 
         uint256[] memory proposalIds = new uint256[](1);
@@ -687,7 +736,7 @@ contract MintRealIntegrationTest {
         executor.setFailurePoint(CallbackExecutor.FailurePoint.Vote);
         vm.prank(member1);
         vm.expectRevert(abi.encodeWithSelector(CallbackExecutor.VoteCallbackRejected.selector));
-        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData, round);
 
         assertEq(vote.totalVoteAmount(address(token), round), 0, "failed vote total rolled back");
         assertEq(
@@ -703,7 +752,7 @@ contract MintRealIntegrationTest {
 
         executor.setFailurePoint(CallbackExecutor.FailurePoint.None);
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData);
+        vote.vote(address(token), 1, proposalIds, voteAmounts, voteData, round);
         assertEq(vote.totalVoteAmount(address(token), round), 100, "vote retry succeeds");
         assertEq(executor.voteCallCount(), 1, "vote retry reaches callback");
         assertTrue(mint.totalRewardReserved(address(token)) > 0, "vote retry reserves reward");
@@ -763,7 +812,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            1
         );
 
         // ========== Step 3: Members vote ==========
@@ -773,7 +823,7 @@ contract MintRealIntegrationTest {
         uint256 expectedAvailable = token.MAX_SUPPLY() - token.totalSupply();
         uint256 expectedGovPool = expectedAvailable * ROUND_REWARD_GOV_RATIO / 1e18;
         uint256 expectedProposalPool = expectedAvailable * ROUND_REWARD_PROPOSAL_RATIO / 1e18;
-        _voteInRound(0, proposalId, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
+        _voteInRound(1, proposalId, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
         assertEq(vote.totalVoterBoost(address(token), phase.currentPhase()), 0, "Fixture has no voter boost");
 
         // ========== Step 4: Advance to next round ==========
@@ -949,7 +999,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round1
         );
         _voteInRound(round1, proposalId1, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
 
@@ -969,7 +1020,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round2
         );
         _voteInRound(round2, proposalId2, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
 
@@ -989,7 +1041,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round3
         );
         _voteInRound(round3, proposalId3, VOTE_AMOUNT_MEMBER1, VOTE_AMOUNT_MEMBER2);
 
@@ -1132,7 +1185,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.testRound
         );
 
         vm.prank(member2);
@@ -1145,7 +1199,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.testRound
         );
 
         // Vote on proposals in round 1 (testRound) BEFORE advancing blocks
@@ -1158,14 +1213,14 @@ contract MintRealIntegrationTest {
         amounts1Round1[0] = 12;
         amounts1Round1[1] = 5;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIdsRound1, amounts1Round1, new bytes[](0));
+        vote.vote(address(token), 1, proposalIdsRound1, amounts1Round1, new bytes[](0), data.testRound);
 
         // Member2 votes in round 1: 12 to proposal1, 5 to proposal2
         uint256[] memory amounts2Round1 = new uint256[](2);
         amounts2Round1[0] = 12;
         amounts2Round1[1] = 5;
         vm.prank(member2);
-        vote.vote(address(token), 2, proposalIdsRound1, amounts2Round1, new bytes[](0));
+        vote.vote(address(token), 2, proposalIdsRound1, amounts2Round1, new bytes[](0), data.testRound);
     }
 
     function _setupProposalsAndVotesRound2(CrossRoundProposalData memory data) internal {
@@ -1184,7 +1239,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.round2
         );
 
         // Vote on proposal 3 in round 2 BEFORE advancing blocks
@@ -1195,13 +1251,13 @@ contract MintRealIntegrationTest {
         uint256[] memory amounts1Round2 = new uint256[](1);
         amounts1Round2[0] = 83;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIdsRound2, amounts1Round2, new bytes[](0));
+        vote.vote(address(token), 1, proposalIdsRound2, amounts1Round2, new bytes[](0), data.round2);
 
         // Member2 votes in round 2: 363 to proposal3
         uint256[] memory amounts2Round2 = new uint256[](1);
         amounts2Round2[0] = 363;
         vm.prank(member2);
-        vote.vote(address(token), 2, proposalIdsRound2, amounts2Round2, new bytes[](0));
+        vote.vote(address(token), 2, proposalIdsRound2, amounts2Round2, new bytes[](0), data.round2);
 
         // Advance to round 3.
         vm.roll(block.number + BLOCKS_PER_ROUND);
@@ -1290,7 +1346,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round1
         );
 
         uint256[] memory proposalIds = new uint256[](1);
@@ -1299,7 +1356,7 @@ contract MintRealIntegrationTest {
         amounts[0] = VOTE_AMOUNT_MEMBER1;
 
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, amounts, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, amounts, new bytes[](0), round1);
 
         // Advance to the next round.
         vm.roll(block.number + BLOCKS_PER_ROUND);
@@ -1392,7 +1449,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.round1
         );
 
         // Member1 votes in round 1
@@ -1401,7 +1459,7 @@ contract MintRealIntegrationTest {
         uint256[] memory amounts1 = new uint256[](1);
         amounts1[0] = VOTE_AMOUNT_MEMBER1;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds1, amounts1, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds1, amounts1, new bytes[](0), data.round1);
     }
 
     function _unstakeAndAdvanceToRound4(UnstakeTestData memory data) internal {
@@ -1447,7 +1505,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.round4
         );
 
         // Vote with less (60 instead of 100)
@@ -1456,7 +1515,7 @@ contract MintRealIntegrationTest {
         uint256[] memory amounts2 = new uint256[](1);
         amounts2[0] = VOTE_AMOUNT_MEMBER2;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds2, amounts2, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds2, amounts2, new bytes[](0), data.round4);
 
         // Advance to round 5
         vm.roll(3201 + BLOCKS_PER_ROUND);
@@ -1516,7 +1575,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round
         );
 
         uint256[] memory proposalIds = new uint256[](1);
@@ -1524,7 +1584,7 @@ contract MintRealIntegrationTest {
         uint256[] memory voteAmounts = new uint256[](1);
         voteAmounts[0] = VOTE_AMOUNT_MEMBER1;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0), round);
 
         uint256 votesBefore = vote.voteAmountByMemberId(address(token), round, 1);
         assertEq(votesBefore, VOTE_AMOUNT_MEMBER1, "member1 vote is recorded");
@@ -1555,7 +1615,7 @@ contract MintRealIntegrationTest {
 
         vm.prank(member1);
         vm.expectRevert(abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, address(token), 1));
-        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0), round);
     }
 
     // ==================== Test 6: Destroy Minted Proposal Reward ====================
@@ -1620,7 +1680,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.round1
         );
 
         vm.prank(member2);
@@ -1633,7 +1694,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            data.round1
         );
 
         // Member1 votes 100 on proposal 1, member2 votes 60 on proposal 2
@@ -1643,12 +1705,12 @@ contract MintRealIntegrationTest {
         proposalIds[0] = data.proposalId1;
         voteAmounts[0] = VOTE_AMOUNT_MEMBER1;
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, voteAmounts, new bytes[](0), data.round1);
 
         proposalIds[0] = data.proposalId2;
         voteAmounts[0] = VOTE_AMOUNT_MEMBER2;
         vm.prank(member2);
-        vote.vote(address(token), 2, proposalIds, voteAmounts, new bytes[](0));
+        vote.vote(address(token), 2, proposalIds, voteAmounts, new bytes[](0), data.round1);
     }
 
     function _settleThenDestroyProposal(DestroyMintedTestData memory data) internal returns (uint256 settled) {
@@ -1762,7 +1824,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round1
         );
 
         uint256[] memory proposalIds = new uint256[](1);
@@ -1771,7 +1834,7 @@ contract MintRealIntegrationTest {
         votes[0] = VOTE_AMOUNT_MEMBER1;
 
         vm.prank(member1);
-        vote.vote(address(token), 1, proposalIds, votes, new bytes[](0));
+        vote.vote(address(token), 1, proposalIds, votes, new bytes[](0), round1);
 
         // Move to Round 2 and mint gov reward
         // Phase 2 starts at block 1100 (ORIGIN_BLOCKS=100 + ORIGIN_PHASE_BLOCKS=1000)
@@ -2000,7 +2063,8 @@ contract MintRealIntegrationTest {
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
             }),
-            ""
+            "",
+            round1
         );
 
         assertTrue(submit.isSubmitted(address(token), 1, proposalId), "Proposal must be submitted in round 1");
@@ -2013,7 +2077,7 @@ contract MintRealIntegrationTest {
 
         // Member 1 resubmits the same proposal in Round 2
         vm.prank(member1);
-        submit.submit(address(token), 1, proposalId, "");
+        submit.submit(address(token), 1, proposalId, "", round2);
 
         assertTrue(submit.isSubmitted(address(token), 2, proposalId), "Proposal must be submitted in round 2");
         assertEq(submit.proposalIdBySubmitterId(address(token), 2, 1), proposalId, "Lookup must return proposal ID");
@@ -2026,7 +2090,7 @@ contract MintRealIntegrationTest {
 
         // Member 1 resubmits again in Round 3
         vm.prank(member1);
-        submit.submit(address(token), 1, proposalId, "");
+        submit.submit(address(token), 1, proposalId, "", round3);
 
         assertTrue(submit.isSubmitted(address(token), 3, proposalId), "Proposal must be submitted in round 3");
     }

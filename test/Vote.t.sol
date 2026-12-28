@@ -273,6 +273,8 @@ contract ReenteringVoter is IProposalExecutor {
     bool public armed;
     bool public reentered;
     bytes public reentryRevertData;
+    MockStake private _stakeToBoost;
+    uint256 private _callbackBoost;
 
     constructor(Vote voteAddress_, address tokenAddress_) {
         VOTE = voteAddress_;
@@ -284,12 +286,27 @@ contract ReenteringVoter is IProposalExecutor {
         armed = true;
     }
 
+    function configureBoost(address stakeAddress, uint256 boost) external {
+        _stakeToBoost = MockStake(stakeAddress);
+        _callbackBoost = boost;
+    }
+
+    function voteBatch(uint256 first, uint256 second) external {
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = first;
+        ids[1] = second;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = 10;
+        amounts[1] = 10;
+        VOTE.vote(TOKEN, memberId, ids, amounts, new bytes[](0), VOTE.currentRound());
+    }
+
     function voteOnce(uint256 proposalId, uint256 votes) external {
         uint256[] memory proposalIds = new uint256[](1);
         proposalIds[0] = proposalId;
         uint256[] memory voteAmounts = new uint256[](1);
         voteAmounts[0] = votes;
-        VOTE.vote(TOKEN, memberId, proposalIds, voteAmounts, new bytes[](0));
+        VOTE.vote(TOKEN, memberId, proposalIds, voteAmounts, new bytes[](0), VOTE.currentRound());
     }
 
     function onProposalCreated(address, uint256, bytes calldata) external {}
@@ -300,11 +317,14 @@ contract ReenteringVoter is IProposalExecutor {
         if (!armed) return;
         armed = false;
         reentered = true;
+        if (address(_stakeToBoost) != address(0)) {
+            _stakeToBoost.setBoost(TOKEN, VOTE.currentRound(), memberId, _callbackBoost);
+        }
         uint256[] memory proposalIds = new uint256[](1);
         proposalIds[0] = proposalId;
         uint256[] memory voteAmounts = new uint256[](1);
         voteAmounts[0] = 1;
-        try VOTE.vote(TOKEN, memberId, proposalIds, voteAmounts, new bytes[](0)) {} catch (bytes memory reason) {
+        try VOTE.vote(TOKEN, memberId, proposalIds, voteAmounts, new bytes[](0), VOTE.currentRound()) {} catch (bytes memory reason) {
             reentryRevertData = reason;
         }
     }
@@ -457,14 +477,16 @@ contract VoteTest {
 
     function _proposeNoCallback(address tokenAddress) private returns (uint256 proposalId) {
         uint256 memberId = _nextSubmitter();
+        uint256 round = phase.currentPhase();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "", round);
     }
 
     function _proposeCallback(address tokenAddress, address executorAddress) private returns (uint256 proposalId) {
         uint256 memberId = _nextSubmitter();
+        uint256 round = phase.currentPhase();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, ExecutorMode.Callback), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, ExecutorMode.Callback), "", round);
     }
 
     function _proposeBatch(address tokenAddress, uint256 count) private returns (uint256[] memory ids) {
@@ -479,8 +501,9 @@ contract VoteTest {
         returns (uint256 proposalId)
     {
         uint256 memberId = _nextSubmitter();
+        uint256 round = phase.currentPhase();
         vm.prank(_ownerOfMember(memberId));
-        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, mode), "");
+        proposalId = submit.submitNewProposal(tokenAddress, memberId, _body(executorAddress, mode), "", round);
     }
 
     /// @dev The `VoteCast` events emitted by this Vote during the current log recording.
@@ -535,8 +558,9 @@ contract VoteTest {
         uint256[] memory proposalIds,
         uint256[] memory votes
     ) private {
+        uint256 round = phase.currentPhase();
         vm.prank(_ownerOfMember(memberId));
-        vote.vote(tokenAddress, memberId, proposalIds, votes, new bytes[](0));
+        vote.vote(tokenAddress, memberId, proposalIds, votes, new bytes[](0), round);
     }
 
     /// @dev Votes with an explicit Executor Data array; returns the raw call result so that callers can
@@ -548,9 +572,10 @@ contract VoteTest {
         uint256[] memory votes,
         bytes[] memory executorData
     ) private returns (bool ok, bytes memory data) {
+        uint256 round = phase.currentPhase();
         vm.prank(_ownerOfMember(memberId));
         (ok, data) =
-            address(vote).call(abi.encodeCall(vote.vote, (tokenAddress, memberId, proposalIds, votes, executorData)));
+            address(vote).call(abi.encodeCall(vote.vote, (tokenAddress, memberId, proposalIds, votes, executorData, round)));
     }
 
     function _advanceRounds(uint256 count) private {
@@ -590,6 +615,8 @@ contract VoteTest {
         );
         (uint256[] memory ids, uint256 total) = vote.votedProposalIds(tokenAddress, round, 0, 100, false);
         require(ids.length == 0 && total == 0, "voted proposal list must stay empty");
+        (ids, total) = vote.votedRoundsByMemberId(tokenAddress, memberId, 0, 1, false);
+        require(ids.length == 0 && total == 0, "no participation recorded");
     }
 
     // ============ constructor ============
@@ -698,7 +725,7 @@ contract VoteTest {
         vm.prank(ALICE);
         _expectRevertOn(
             address(vote),
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(10), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(10), new bytes[](0), 1)),
             expected,
             "non-owner"
         );
@@ -711,7 +738,7 @@ contract VoteTest {
         uint256 proposalId = _proposeNoCallback(TOKEN);
         bytes memory expected = abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, uint256(9999));
         _expectRevert(
-            abi.encodeCall(vote.vote, (TOKEN, 9999, _singleton(proposalId), _singleton(10), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, 9999, _singleton(proposalId), _singleton(10), new bytes[](0), 1)),
             expected,
             "unknown member"
         );
@@ -721,13 +748,56 @@ contract VoteTest {
         uint256 proposalId = _proposeNoCallback(TOKEN);
         bytes memory expected = abi.encodeWithSelector(IERC721Errors.ERC721NonexistentToken.selector, uint256(0));
         _expectRevert(
-            abi.encodeCall(vote.vote, (TOKEN, 0, _singleton(proposalId), _singleton(10), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, 0, _singleton(proposalId), _singleton(10), new bytes[](0), 1)),
             expected,
             "zero member"
         );
     }
 
     // ============ vote: check order ============
+
+    function testVoteRequiresTheSignedRoundEvenIfProposalIsResubmitted() external {
+        uint256 memberId = _memberIds[0];
+        uint256 proposalId = _proposeNoCallback(TOKEN);
+        _advanceRounds(1);
+        vm.prank(_ownerOfMember(memberId));
+        submit.submit(TOKEN, memberId, proposalId, "", 2);
+        uint256[3] memory mismatches = [uint256(0), 1, 3];
+        for (uint256 i = 0; i < mismatches.length; i++) {
+            uint256 expected = mismatches[i];
+            _expectRevertAs(
+                memberId,
+                abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0), expected)),
+                abi.encodeWithSelector(IVoteErrors.RoundNotCurrent.selector, expected, 2),
+                "wrong voting round"
+            );
+        }
+        _assertAllVoteStateEmpty(TOKEN, 2, memberId);
+        _voteWithoutData(TOKEN, memberId, _singleton(proposalId), _singleton(DEFAULT_CAP));
+    }
+
+    function testVotedRoundsFollowFirstParticipationAcrossGapsAndStorageSlots() external {
+        uint256 memberId = _memberIds[0];
+        for (uint256 i = 0; i < 6; i++) {
+            uint256[] memory ids = _proposeBatch(TOKEN, 2);
+            _voteWithoutData(TOKEN, memberId, ids, _filled(2, 1));
+            _voteWithoutData(TOKEN, memberId, ids, _filled(2, 2));
+            _advanceRounds(2);
+        }
+        (uint256[] memory rounds, uint256 total) = vote.votedRoundsByMemberId(TOKEN, memberId, 0, 10, false);
+        require(total == 6 && rounds.length == total, "one entry per active round");
+        for (uint256 i = 0; i < total; i++) require(rounds[i] == 2 * i + 1, "round order");
+        (rounds, total) = vote.votedRoundsByMemberId(TOKEN, memberId, 1, 2, true);
+        require(total == 6 && rounds.length == 2 && rounds[0] == 9 && rounds[1] == 7, "reverse page");
+        (rounds, total) = vote.votedRoundsByMemberId(TOKEN, memberId, 6, 1, true);
+        require(total == 6 && rounds.length == 0, "end of history");
+        (rounds, total) = vote.votedRoundsByMemberId(TOKEN, memberId, 0, 0, false);
+        require(total == 6 && rounds.length == 0, "count only");
+        (, total) = vote.votedRoundsByMemberId(TOKEN2, memberId, 0, 10, false);
+        require(total == 0, "community scope");
+        (, total) = vote.votedRoundsByMemberId(TOKEN, _memberIds[1], 0, 10, false);
+        require(total == 0, "member scope");
+    }
 
     function testVoteAllowanceIsReadFromTheCurrentRoundOnly() external {
         uint256 memberId = _memberIds[0];
@@ -743,7 +813,7 @@ contract VoteTest {
         stake.setGovPowerAtRound(TOKEN, roundTwo, memberId, 0);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0), roundTwo)),
             abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, TOKEN, memberId),
             "round 1 allowance must not carry into round 2"
         );
@@ -787,7 +857,7 @@ contract VoteTest {
         vm.prank(ALICE);
         _expectRevertOn(
             address(vote),
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0), 1)),
             expected,
             "ownership before eligibility"
         );
@@ -801,13 +871,13 @@ contract VoteTest {
         // Shape errors surface before the voting-power lookup.
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, new uint256[](0), new uint256[](0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, new uint256[](0), new uint256[](0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ProposalIdsEmpty.selector),
             "empty ids before eligibility"
         );
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), new uint256[](0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), new uint256[](0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ProposalVoteAmountsLengthMismatch.selector, 1, 0),
             "length mismatch before eligibility"
         );
@@ -815,7 +885,7 @@ contract VoteTest {
         // A well-formed batch still reports the missing voting power.
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroGovPower.selector, TOKEN, memberId),
             "eligibility after shape"
         );
@@ -832,21 +902,21 @@ contract VoteTest {
         // Control: a well formed call does reach the read, so the switch is meaningful.
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(MockStake.MockStakeReadDisabled.selector),
             "control"
         );
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, uint256(999)),
             "existence before snapshot"
         );
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroVoteAmount.selector, TOKEN, 1, proposalId),
             "amount before snapshot"
         );
@@ -859,7 +929,7 @@ contract VoteTest {
         bytes memory expected = abi.encodeWithSelector(IVoteErrors.ProposalIdsEmpty.selector);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, new uint256[](0), new uint256[](0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, new uint256[](0), new uint256[](0), new bytes[](0), 1)),
             expected,
             "empty batch"
         );
@@ -872,14 +942,14 @@ contract VoteTest {
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ProposalVoteAmountsLengthMismatch.selector, uint256(2), uint256(1)),
             "votes shorter than proposals"
         );
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _filled(3, 1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _filled(3, 1), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ProposalVoteAmountsLengthMismatch.selector, uint256(2), uint256(3)),
             "votes longer than proposals"
         );
@@ -938,7 +1008,7 @@ contract VoteTest {
     function testProposalMustBeSubmittedAgainInEveryRound() external {
         uint256 author = _nextSubmitter();
         vm.prank(_ownerOfMember(author));
-        uint256 proposalId = submit.submitNewProposal(TOKEN, author, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, author, _body(EOA_EXECUTOR, ExecutorMode.NoCallback), "", 1);
 
         uint256 memberId = _memberIds[1];
         _advanceRounds(1);
@@ -947,14 +1017,14 @@ contract VoteTest {
             abi.encodeWithSelector(IVoteErrors.ProposalNotSubmitted.selector, TOKEN, 2, proposalId);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(5), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(proposalId), _singleton(5), new bytes[](0), 2)),
             expected,
             "previous round submission does not carry over"
         );
 
         uint256 resubmitter = _nextSubmitter();
         vm.prank(_ownerOfMember(resubmitter));
-        submit.submit(TOKEN, resubmitter, proposalId, "");
+        submit.submit(TOKEN, resubmitter, proposalId, "", 2);
 
         _voteWithoutData(TOKEN, memberId, _singleton(proposalId), _singleton(5));
         require(vote.voteAmountByProposalId(TOKEN, 2, proposalId) == 5, "counted in the new round");
@@ -966,13 +1036,13 @@ contract VoteTest {
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, uint256(999)),
             "never created"
         );
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(0), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(0), _singleton(1), new bytes[](0), 1)),
             abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, uint256(0)),
             "zero proposal id"
         );
@@ -986,13 +1056,13 @@ contract VoteTest {
         _advanceRounds(1);
         uint256 resubmitter = _nextSubmitter();
         vm.prank(_ownerOfMember(resubmitter));
-        submit.submit(TOKEN, resubmitter, ids[0], "");
+        submit.submit(TOKEN, resubmitter, ids[0], "", 2);
 
         bytes memory expected =
             abi.encodeWithSelector(IVoteErrors.ProposalNotSubmitted.selector, TOKEN, 2, ids[1]);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _filled(2, 10), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _filled(2, 10), new bytes[](0), 2)),
             expected,
             "the second proposal is not submitted this round"
         );
@@ -1005,7 +1075,7 @@ contract VoteTest {
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[0]), _singleton(0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[0]), _singleton(0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroVoteAmount.selector, TOKEN, 1, ids[0]),
             "zero on a single proposal"
         );
@@ -1014,7 +1084,7 @@ contract VoteTest {
         votes[1] = 0;
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, votes, new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, votes, new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroVoteAmount.selector, TOKEN, 1, ids[1]),
             "zero later in the batch localizes the proposal"
         );
@@ -1026,7 +1096,7 @@ contract VoteTest {
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(999), _singleton(0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroVoteAmount.selector, TOKEN, 1, uint256(999)),
             "an unallocated id still reports the zero amount first"
         );
@@ -1047,7 +1117,7 @@ contract VoteTest {
             abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, 101, DEFAULT_CAP);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[2]), _singleton(1), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[2]), _singleton(1), new bytes[](0), 1)),
             expected,
             "one over the cap"
         );
@@ -1074,7 +1144,7 @@ contract VoteTest {
 
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[1]), _singleton(51), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, _singleton(ids[1]), _singleton(51), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, 121, 120),
             "votes already cast still count against the higher limit"
         );
@@ -1102,7 +1172,7 @@ contract VoteTest {
             abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, 101, DEFAULT_CAP);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, batch, votes, new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, batch, votes, new bytes[](0), 1)),
             expected,
             "70 fills the cap, the next entry crosses it"
         );
@@ -1119,7 +1189,7 @@ contract VoteTest {
         bytes memory expected =
             abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, 101, DEFAULT_CAP);
         _expectRevertAs(
-            memberId, abi.encodeCall(vote.vote, (TOKEN, memberId, ids, votes, new bytes[](0))), expected, "60 + 41"
+            memberId, abi.encodeCall(vote.vote, (TOKEN, memberId, ids, votes, new bytes[](0), 1)), expected, "60 + 41"
         );
 
         // Not even the entries that were already accepted survive.
@@ -1270,9 +1340,7 @@ contract VoteTest {
         require(vote.totalVoterBoost(TOKEN, 1) == 50, "round total stays positive");
     }
 
-    /// @dev The snapshot is read per proposal, not once for the batch. The Executor raises the member's
-    ///      Stake boost during the first callback, so a Vote that read it once would report 50.
-    function testSnapshotIsReadPerProposalNotOncePerBatch() external {
+    function testBoostIsCapturedOncePerBatchAndRefreshedByTheNextVote() external {
         uint256 memberId = _memberIds[0];
         uint256 first = _proposeCallback(TOKEN, address(executor));
         uint256 second = _proposeNoCallback(TOKEN);
@@ -1288,12 +1356,23 @@ contract VoteTest {
 
         require(executor.votedCalls() == 1, "the callback proposal fired once");
         require(stake.boostPower(TOKEN, 1, memberId) == 80, "the boost was raised during the batch");
-        require(vote.voterBoost(TOKEN, 1, memberId) == 80, "the second read saw 80");
+        require(vote.voterBoost(TOKEN, 1, memberId) == 50, "both entries use the initial boost");
+        require(vote.totalVoterBoost(TOKEN, 1) == 50, "callback cannot change the batch snapshot");
+        _voteWithoutData(TOKEN, memberId, _singleton(second), _singleton(1));
+        require(vote.voterBoost(TOKEN, 1, memberId) == 80, "next vote observes the new boost");
         require(vote.totalVoterBoost(TOKEN, 1) == 80, "total follows the member snapshot");
     }
 
     /// @dev Stake answers per round, so the snapshot is taken from the round being voted in. Seeding
     ///      an older round with a different value must not leak into the current one.
+    function testOneStakeSnapshotReadPerBatch() external {
+        uint256 memberId = _memberIds[0];
+        uint256[] memory ids = _proposeBatch(TOKEN, 3);
+        vm.expectCall(address(stake), abi.encodeCall(stake.govPower, (TOKEN, 1, memberId)), 1);
+        vm.expectCall(address(stake), abi.encodeCall(stake.boostPower, (TOKEN, 1, memberId)), 1);
+        _voteWithoutData(TOKEN, memberId, ids, _filled(3, 10));
+    }
+
     function testSnapshotIsReadForTheCurrentRound() external {
         uint256 memberId = _memberIds[0];
         stake.setBoost(TOKEN, 1, memberId, 50);
@@ -1563,7 +1642,7 @@ contract VoteTest {
         vm.recordLogs();
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(0), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(0), new bytes[](0), 1)),
             abi.encodeWithSelector(IVoteErrors.ZeroVoteAmount.selector, TOKEN, 1, ids[0]),
             "zero amount"
         );
@@ -1592,6 +1671,29 @@ contract VoteTest {
     }
 
     // ============ vote: executor callbacks ============
+
+    function testNestedVoteKeepsItsHigherBoostAndRecordsTheRoundOnce() external {
+        ReenteringVoter reentering = new ReenteringVoter(vote, TOKEN);
+        vm.prank(ALICE);
+        (uint256 memberId,) = memberNFT.mint("nested");
+        vm.prank(ALICE);
+        memberNFT.transferFrom(ALICE, address(reentering), memberId);
+        reentering.configure(memberId);
+        reentering.configureBoost(address(stake), 80);
+        stake.setGovPower(TOKEN, memberId, DEFAULT_CAP);
+        stake.setBoost(TOKEN, 1, memberId, 50);
+        uint256 first = _proposeCallback(TOKEN, address(reentering));
+        uint256 second = _proposeNoCallback(TOKEN);
+        vm.expectCall(address(stake), abi.encodeCall(stake.govPower, (TOKEN, 1, memberId)), 2);
+        vm.expectCall(address(stake), abi.encodeCall(stake.boostPower, (TOKEN, 1, memberId)), 2);
+        reentering.voteBatch(first, second);
+        require(reentering.reentryRevertData().length == 0, "nested vote succeeded");
+        require(vote.voterBoost(TOKEN, 1, memberId) == 80, "nested snapshot survives the outer batch");
+        require(vote.totalVoterBoost(TOKEN, 1) == 80, "positive delta counted once");
+        require(vote.voteAmountByMemberId(TOKEN, 1, memberId) == 21, "nested votes count toward allowance");
+        (, uint256 total) = vote.votedRoundsByMemberId(TOKEN, memberId, 0, 10, false);
+        require(total == 1, "one participation record");
+    }
 
     function testCallbackReentryCannotExceedTheRoundAllowance() external {
         ReenteringVoter reentering = new ReenteringVoter(vote, TOKEN);
@@ -2024,7 +2126,7 @@ contract VoteTest {
         require(vote.currentRound() == 3, "round 3 starts at the calibrated block");
         uint256 resubmitter = _nextSubmitter();
         vm.prank(_ownerOfMember(resubmitter));
-        submit.submit(TOKEN, resubmitter, second, "");
+        submit.submit(TOKEN, resubmitter, second, "", 3);
 
         _voteWithoutData(TOKEN, memberId, _singleton(second), _singleton(10));
         require(vote.voteAmountByProposalId(TOKEN, 3, second) == 10, "counted in the calibrated round 3");
@@ -2079,7 +2181,7 @@ contract VoteTest {
             abi.encodeWithSelector(IVoteErrors.VoteLimitExceeded.selector, TOKEN, 1, memberId, amount, cap);
         _expectRevertAs(
             memberId,
-            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(amount), new bytes[](0))),
+            abi.encodeCall(vote.vote, (TOKEN, memberId, ids, _singleton(amount), new bytes[](0), 1)),
             expected,
             "over the allowance"
         );
@@ -2252,7 +2354,7 @@ contract VoteStubTest {
         submitStub.setExecutor(TOKEN, 1, address(0), ExecutorMode.Callback);
 
         vm.prank(OWNER);
-        vote.vote(TOKEN, _memberId, _ids(1, 1), _ones(1), new bytes[](0));
+        vote.vote(TOKEN, _memberId, _ids(1, 1), _ones(1), new bytes[](0), 1);
 
         require(vote.voteAmountByProposalId(TOKEN, 1, 1) == 1, "the vote is still recorded");
         require(executor.votedCalls() == 0, "the zero address is never called");
@@ -2263,7 +2365,7 @@ contract VoteStubTest {
         uint256 size = MAX_PROPOSAL_ID;
 
         vm.prank(OWNER);
-        vote.vote(TOKEN, _memberId, _ids(1, size), _ones(size), new bytes[](0));
+        vote.vote(TOKEN, _memberId, _ids(1, size), _ones(size), new bytes[](0), 1);
 
         require(vote.totalVoteAmount(TOKEN, 1) == size, "every entry is recorded");
         require(vote.voteAmountByMemberId(TOKEN, 1, _memberId) == size, "member total");
@@ -2289,9 +2391,7 @@ contract VoteStubTest {
         );
         require(perEntryLarge <= 250_000, string.concat("per entry ceiling: ", _decimal(perEntryLarge)));
 
-        // Recorded batch scale. Under the stubbed Stake one entry costs about 157k gas, so a 30M gas
-        // block fits well over a hundred entries; the real Stake adds two external reads per entry,
-        // so this is a lower bound on the batch size rather than an upper bound.
+        // The two Stake reads are shared by all entries in the batch.
         uint256 entriesPerBlock = 30_000_000 / perEntryLarge;
         require(entriesPerBlock >= 100, string.concat("entries per 30M gas block: ", _decimal(entriesPerBlock)));
     }
@@ -2302,7 +2402,7 @@ contract VoteStubTest {
 
         uint256 before = gasleft();
         vm.prank(OWNER);
-        vote.vote(TOKEN, _memberId, ids, votes, new bytes[](0));
+        vote.vote(TOKEN, _memberId, ids, votes, new bytes[](0), 1);
         gasUsed = before - gasleft();
     }
 

@@ -65,7 +65,7 @@ contract ProposalBot is IProposalExecutor {
     }
 
     function submitProposal(ProposalBody calldata body) external returns (uint256 proposalId) {
-        return SUBMIT.submitNewProposal(TOKEN, botId, body, "");
+        return SUBMIT.submitNewProposal(TOKEN, botId, body, "", SUBMIT.currentRound());
     }
 
     function onProposalCreated(address tokenAddress, uint256, bytes calldata) external {

@@ -9,6 +9,7 @@ import {IMemberNFT} from "./interfaces/IMemberNFT.sol";
 import {IMint} from "./interfaces/IMint.sol";
 import {IProposalExecutor} from "./interfaces/IProposalExecutor.sol";
 import {Pagination} from "@libs/Pagination.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 contract Vote is IVote {
     using Pagination for uint256[];
@@ -48,6 +49,9 @@ contract Vote is IVote {
     // tokenAddress => round => totalVoterBoost
     mapping(address => mapping(uint256 => uint256)) internal _totalVoterBoostByRound;
 
+    // One entry per active round. Solidity packs four round numbers per storage slot.
+    mapping(address tokenAddress => mapping(uint256 memberId => uint64[])) internal _votedRoundsByMemberId;
+
     // forge-lint: disable-next-item(missing-zero-check)
     constructor(
         address phaseAddress,
@@ -75,7 +79,8 @@ contract Vote is IVote {
         uint256 memberId,
         uint256[] calldata proposalIds,
         uint256[] calldata voteAmounts,
-        bytes[] calldata voteData
+        bytes[] calldata voteData,
+        uint256 expectedRound
     ) external onlyMemberOwner(memberId) {
         if (proposalIds.length == 0) {
             revert ProposalIdsEmpty();
@@ -87,6 +92,7 @@ contract Vote is IVote {
             revert VoteDataLengthMismatch(proposalIds.length, voteData.length);
         }
         uint256 round = currentRound();
+        if (round != expectedRound) revert RoundNotCurrent(expectedRound, round);
         uint256 voteLimit = _maxVoteAmount(tokenAddress, round, memberId);
         if (voteLimit == 0) {
             revert ZeroGovPower(tokenAddress, memberId);
@@ -97,7 +103,7 @@ contract Vote is IVote {
             if (voteData.length != 0) {
                 proposalVoteData = voteData[i];
             }
-            _vote(tokenAddress, round, memberId, proposalIds[i], voteAmounts[i], voteLimit, proposalVoteData);
+            _vote(tokenAddress, round, memberId, proposalIds[i], voteAmounts[i], voteLimit, proposalVoteData, i == 0);
         }
     }
 
@@ -178,6 +184,22 @@ contract Vote is IVote {
         return _voterIdsByProposalId[tokenAddress][round][proposalId].paginate(offset, limit, reverse);
     }
 
+    function votedRoundsByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (uint256[] memory rounds, uint256 totalCount) {
+        uint64[] storage history = _votedRoundsByMemberId[tokenAddress][memberId];
+        totalCount = history.length;
+        uint256 count = Pagination.pageCount(totalCount, offset, limit);
+        rounds = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            rounds[i] = history[Pagination.pageIndex(totalCount, offset, i, reverse)];
+        }
+    }
+
     function votedProposalIdsByMemberId(
         address tokenAddress,
         uint256 round,
@@ -237,6 +259,16 @@ contract Vote is IVote {
         return _totalVoterBoostByRound[tokenAddress][round];
     }
 
+    function _recordVoterBoost(address tokenAddress, uint256 round, uint256 memberId) private {
+        uint256 previous = _voterBoostByMemberId[tokenAddress][round][memberId];
+        // forge-lint: disable-next-item(calls-loop)
+        uint256 observed = IStake(STAKE_ADDRESS).boostPower(tokenAddress, round, memberId);
+        if (observed > previous) {
+            _voterBoostByMemberId[tokenAddress][round][memberId] = observed;
+            _totalVoterBoostByRound[tokenAddress][round] += observed - previous;
+        }
+    }
+
     function _vote(
         address tokenAddress,
         uint256 round,
@@ -244,7 +276,8 @@ contract Vote is IVote {
         uint256 proposalId,
         uint256 voteAmount,
         uint256 voteLimit,
-        bytes memory voteData
+        bytes memory voteData,
+        bool firstInBatch
     ) internal {
         if (voteAmount == 0) {
             // forge-lint: disable-next-line(require-revert-in-loop)
@@ -260,20 +293,8 @@ contract Vote is IVote {
             revert ProposalNotSubmitted(tokenAddress, round, proposalId);
         }
 
-        {
-            uint256 currentVoterBoost = _voterBoostByMemberId[tokenAddress][round][memberId];
-            // forge-lint: disable-next-item(calls-loop)
-            uint256 actualVoterBoost = IStake(STAKE_ADDRESS).boostPower(tokenAddress, round, memberId);
-
-            if (currentVoterBoost == 0) {
-                _voterBoostByMemberId[tokenAddress][round][memberId] = actualVoterBoost;
-                _totalVoterBoostByRound[tokenAddress][round] += actualVoterBoost;
-            } else if (actualVoterBoost > currentVoterBoost) {
-                uint256 delta = actualVoterBoost - currentVoterBoost;
-                _voterBoostByMemberId[tokenAddress][round][memberId] = actualVoterBoost;
-                _totalVoterBoostByRound[tokenAddress][round] += delta;
-            }
-        }
+        // Read after validating the first proposal and before any executor callback in this batch.
+        if (firstInBatch) _recordVoterBoost(tokenAddress, round, memberId);
 
         {
             bool isFirstVoteByMember = _voteAmountByMemberIdByProposalId[tokenAddress][round][memberId][proposalId] == 0;
@@ -284,6 +305,9 @@ contract Vote is IVote {
                 revert VoteLimitExceeded(tokenAddress, round, memberId, cumulativeVoteAmount, voteLimit);
             }
 
+            if (cumulativeVoteAmount == voteAmount) {
+                _votedRoundsByMemberId[tokenAddress][memberId].push(SafeCast.toUint64(round));
+            }
             _totalVoteAmountByRound[tokenAddress][round] += voteAmount;
             _voteAmountByProposalId[tokenAddress][round][proposalId] += voteAmount;
             _voteAmountByMemberId[tokenAddress][round][memberId] = cumulativeVoteAmount;

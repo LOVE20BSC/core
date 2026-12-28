@@ -109,10 +109,10 @@ contract ProposalDoSTest is Test {
                 executor: actor,
                 executorMode: ExecutorMode.NoCallback,
                 creationData: ""
-            }), "");
+            }), "", 1);
             amounts[0] = amount;
             if (i == 0) expectedPool = mint.rewardAvailable(address(token)) / 10;
-            vote.vote(address(token), memberId, ids, amounts, new bytes[](0));
+            vote.vote(address(token), memberId, ids, amounts, new bytes[](0), 1);
             assertEq(stake.govPower(address(token), 1, memberId), amount);
         }
         vm.roll(1001);

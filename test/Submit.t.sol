@@ -191,14 +191,14 @@ contract ReenteringSubmitter {
     }
 
     function submitNewProposal(ProposalBody calldata proposalBody) external returns (uint256) {
-        return SUBMIT.submitNewProposal(TOKEN, MEMBER_ID, proposalBody, "");
+        return SUBMIT.submitNewProposal(TOKEN, MEMBER_ID, proposalBody, "", SUBMIT.currentRound());
     }
 
     function onProposalCreated(address, uint256, bytes calldata) external {
         if (!armed) return;
         armed = false;
         reentered = true;
-        try SUBMIT.submit(TOKEN, MEMBER_ID, REENTER_PROPOSAL_ID, "") {} catch (bytes memory reason) {
+        try SUBMIT.submit(TOKEN, MEMBER_ID, REENTER_PROPOSAL_ID, "", SUBMIT.currentRound()) {} catch (bytes memory reason) {
             reentryRevertData = reason;
         }
     }
@@ -287,6 +287,25 @@ contract SubmitTest {
 
     // ============ Round Scoping Tests ============
 
+    function testSubmissionRequiresTheSignedRoundForBothEntryPoints() external {
+        ProposalBody memory body = ProposalBody("round", "", ALICE, ExecutorMode.NoCallback, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
+        vm.roll(200);
+        uint256[3] memory mismatches = [uint256(0), 1, 3];
+        for (uint256 i = 0; i < mismatches.length; i++) {
+            uint256 expected = mismatches[i];
+            bytes memory reason = abi.encodeWithSelector(ISubmitErrors.RoundNotCurrent.selector, expected, 2);
+            vm.expectRevert(reason);
+            submit.submitNewProposal(TOKEN, 1, body, "", expected);
+            vm.expectRevert(reason);
+            submit.submit(TOKEN, 1, proposalId, "", expected);
+        }
+        (, uint256 count) = submit.proposalIds(TOKEN, 0, 0, false);
+        require(count == 1 && !submit.isSubmitted(TOKEN, 2, proposalId), "no creation or submission");
+        submit.submit(TOKEN, 1, proposalId, "", 2);
+        require(submit.isSubmitted(TOKEN, 2, proposalId), "submission quota available");
+    }
+
     function testSubmitPowerIsReadFromTheCurrentRoundOnly() external {
         uint256 roundOne = phase.currentPhase();
         require(roundOne == 1, "fixture starts in round 1");
@@ -330,7 +349,7 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         require(proposalId == 1, "wrong proposal id");
         require(submit.isSubmitted(TOKEN, 1, proposalId), "not submitted");
         require(submit.proposalCreatedRound(TOKEN, proposalId) == 1, "wrong created round");
@@ -345,7 +364,7 @@ contract SubmitTest {
             executorMode: ExecutorMode.Callback,
             creationData: hex"010203"
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, hex"04");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, hex"04", 1);
         require(executor.lastCreatedProposalId() == proposalId, "callback not called on create");
         require(executor.lastSubmittedProposalId() == proposalId, "callback not called on submit");
         require(executor.lastSubmitterId() == 1, "wrong submitter in callback");
@@ -357,7 +376,7 @@ contract SubmitTest {
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
         vm.prank(ALICE);
-        submit.submit(TOKEN, 2, proposalId, hex"050607");
+        submit.submit(TOKEN, 2, proposalId, hex"050607", 2);
         require(executor.lastSubmittedRound() == 2, "wrong later submission round");
         require(executor.lastSubmitterId() == 2, "wrong later submitter");
         require(keccak256(executor.lastCreationData()) == keccak256(hex"010203"), "original creation data");
@@ -369,7 +388,7 @@ contract SubmitTest {
         ProposalBody memory body =
             ProposalBody("Callback", "", address(observer), ExecutorMode.Callback, "");
 
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         require(observer.createdRoundObserved() == 1, "create callback cannot read created round");
         require(observer.submittedRoundObserved() == 1, "submit callback cannot read created round");
@@ -381,7 +400,7 @@ contract SubmitTest {
             ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
 
         uint256 createdBlock = block.number;
-        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         ProposalInfo[] memory infos =
             submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(firstProposalId));
         require(infos[0].head.createAtBlock == createdBlock, "creation block changed");
@@ -389,13 +408,13 @@ contract SubmitTest {
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
-        uint256 secondProposalId = submit.submitNewProposal(TOKEN, 2, body, "");
+        uint256 secondProposalId = submit.submitNewProposal(TOKEN, 2, body, "", 2);
 
         require(submit.proposalCreatedRound(TOKEN, firstProposalId) == 1, "wrong first created round");
         require(submit.proposalCreatedRound(TOKEN, secondProposalId) == 2, "wrong second created round");
 
         vm.roll(300);
-        submit.submit(TOKEN, 1, secondProposalId, "");
+        submit.submit(TOKEN, 1, secondProposalId, "", 3);
         require(
             submit.proposalCreatedRound(TOKEN, secondProposalId) == 2,
             "resubmission overwrote created round"
@@ -406,11 +425,11 @@ contract SubmitTest {
         ProposalBody memory body =
             ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
 
-        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 firstProposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         vm.roll(200);
         stake.setGovPower(TOKEN2, 1, 100);
         stake.setTotalGovPower(TOKEN2, 1000);
-        uint256 secondProposalId = submit.submitNewProposal(TOKEN2, 1, body, "");
+        uint256 secondProposalId = submit.submitNewProposal(TOKEN2, 1, body, "", 2);
 
         require(firstProposalId == secondProposalId, "fixture should reuse proposal id");
         require(submit.proposalCreatedRound(TOKEN, firstProposalId) == 1, "wrong first token round");
@@ -420,7 +439,7 @@ contract SubmitTest {
     function testProposalCreatedRoundDoesNotReadPhase() external {
         ProposalBody memory body =
             ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.etch(address(phase), hex"00");
 
@@ -430,7 +449,7 @@ contract SubmitTest {
     function testProposalCreatedRoundRejectsUnassignedIdsLikeProposalExecutor() external {
         ProposalBody memory body =
             ProposalBody("Created round", "", address(0xE1E1), ExecutorMode.NoCallback, "");
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         uint256[3] memory missing;
         missing[0] = 0;
@@ -461,7 +480,7 @@ contract SubmitTest {
         vm.cool(address(phase));
         vm.cool(address(stake));
         vm.cool(address(memberNFT));
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         uint256 createGasUsed = vm.lastFrameGas().gasTotalUsed;
 
         vm.cool(address(submit));
@@ -503,20 +522,20 @@ contract SubmitTest {
         ProposalBody memory body = ProposalBody("Callback", "", address(executor), ExecutorMode.Callback, hex"01");
 
         vm.expectRevert(abi.encodeWithSelector(MockExecutor.SubmissionRejected.selector));
-        submit.submitNewProposal(TOKEN, 1, body, hex"02");
+        submit.submitNewProposal(TOKEN, 1, body, hex"02", 1);
         (, uint256 totalCount) = submit.proposalIds(TOKEN, 0, 0, false);
         require(totalCount == 0 && executor.lastCreatedProposalId() == 0, "creation rolled back");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == 0, "submission rolled back");
 
         executor.setRejectSubmission(false);
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         require(proposalId == 1 && executor.lastSubmittedRound() == 1, "first submission retried");
         require(executor.lastSubmitData().length == 0, "empty submission still called");
 
         vm.roll(200);
         executor.setRejectSubmission(true);
         vm.expectRevert(abi.encodeWithSelector(MockExecutor.SubmissionRejected.selector));
-        submit.submit(TOKEN, 1, proposalId, hex"03");
+        submit.submit(TOKEN, 1, proposalId, hex"03", 2);
         require(!submit.isSubmitted(TOKEN, 2, proposalId), "later submission rolled back");
         require(submit.isSubmitted(TOKEN, 1, proposalId), "original submission preserved");
     }
@@ -535,7 +554,7 @@ contract SubmitTest {
             creationData: ""
         });
         vm.prank(ALICE);
-        uint256 controlId = submit.submitNewProposal(TOKEN, 2, controlBody, "");
+        uint256 controlId = submit.submitNewProposal(TOKEN, 2, controlBody, "", 1);
         require(controlId == 1, "control call must succeed");
 
         ProposalBody memory bombBody = ProposalBody({
@@ -547,7 +566,7 @@ contract SubmitTest {
         });
         vm.prank(BOB);
         (bool ok,) = address(submit).call{gas: 1_000_000}(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 3, bombBody, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 3, bombBody, "", 1))
         );
         require(!ok, "the gas-burning callback must fail the outer call");
 
@@ -568,7 +587,7 @@ contract SubmitTest {
             creationData: ""
         });
         vm.prank(ALICE);
-        uint256 seedProposalId = submit.submitNewProposal(TOKEN, 2, seedBody, "");
+        uint256 seedProposalId = submit.submitNewProposal(TOKEN, 2, seedBody, "", 1);
 
         // Round 2: member 1 belongs to the re-entering executor, so the re-entry clears the owner gate.
         vm.roll(200);
@@ -608,7 +627,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.TitleEmpty.selector);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject empty title");
     }
@@ -623,7 +642,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroExecutorAddress.selector);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject zero executor");
     }
@@ -638,7 +657,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.CallbackExecutorNotContract.selector, address(0x1));
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject callback to EOA");
     }
@@ -653,7 +672,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 2, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 2, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject non-owner");
     }
@@ -670,7 +689,7 @@ contract SubmitTest {
         bytes memory expected =
             abi.encodeWithSelector(ISubmitErrors.InsufficientGovPower.selector, TOKEN, 1, 10, 9);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient governance power");
     }
@@ -685,7 +704,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 2, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 2, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "auth before parameters");
     }
@@ -701,7 +720,7 @@ contract SubmitTest {
         });
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.TitleEmpty.selector);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "parameters before threshold");
     }
@@ -709,7 +728,7 @@ contract SubmitTest {
     function testSubmitChecksAuthBeforeProposalExistence() external {
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 2, 999, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 2, 999, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "auth before existence");
     }
@@ -722,13 +741,13 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 1, 9);
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, uint256(999));
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 1, 999, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 1, 999, "", 2))
         );
         require(!ok && keccak256(data) == keccak256(expected), "existence before threshold");
     }
@@ -738,7 +757,7 @@ contract SubmitTest {
     function testOneBasedProposalIdsAcrossCreateReadAndResubmit() external {
         MockExecutor executor = new MockExecutor();
         ProposalBody memory body = ProposalBody("first", "", address(executor), ExecutorMode.Callback, "");
-        require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "first id");
+        require(submit.submitNewProposal(TOKEN, 1, body, "", 1) == 1, "first id");
         require(executor.lastCreatedProposalId() == 1 && executor.lastSubmittedProposalId() == 1, "first callbacks");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == 1, "submitted member");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 2) == 0, "absent member");
@@ -748,11 +767,11 @@ contract SubmitTest {
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         body.title = "second";
-        require(submit.submitNewProposal(TOKEN, 2, body, "") == 2, "next id");
+        require(submit.submitNewProposal(TOKEN, 2, body, "", 2) == 2, "next id");
         require(executor.lastCreatedProposalId() == 2 && executor.lastSubmittedProposalId() == 2, "last callbacks");
 
         vm.roll(300);
-        submit.submit(TOKEN, 1, 1, "");
+        submit.submit(TOKEN, 1, 1, "", 3);
         require(executor.lastCreatedProposalId() == 2 && executor.lastSubmittedProposalId() == 1, "resubmit callback");
         require(submit.proposalIdBySubmitterId(TOKEN, 3, 1) == 1, "resubmit lookup");
         require(submit.submitterIdByProposalId(TOKEN, 3, 1) == 1, "reverse lookup");
@@ -774,7 +793,7 @@ contract SubmitTest {
             bytes32 expected = keccak256(abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, ids[0]));
             (bool ok, bytes memory data) = address(submit).call(abi.encodeCall(submit.proposalInfosByProposalIds, (TOKEN, ids)));
             require(!ok && keccak256(data) == expected, "missing detail");
-            (ok, data) = address(submit).call(abi.encodeCall(submit.submit, (TOKEN, 1, ids[0], "")));
+            (ok, data) = address(submit).call(abi.encodeCall(submit.submit, (TOKEN, 1, ids[0], "", 3)));
             require(!ok && keccak256(data) == expected, "missing submission");
         }
     }
@@ -782,7 +801,7 @@ contract SubmitTest {
     function testProposalExecutorMatchesTheRecordAndRejectsUnassignedIds() external {
         MockExecutor executor = new MockExecutor();
         ProposalBody memory body = ProposalBody("first", "", address(executor), ExecutorMode.Callback, "");
-        require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "first id");
+        require(submit.submitNewProposal(TOKEN, 1, body, "", 1) == 1, "first id");
 
         (address stored, ExecutorMode mode) = submit.proposalExecutor(TOKEN, 1);
         require(stored == address(executor) && mode == ExecutorMode.Callback, "callback executor");
@@ -792,7 +811,7 @@ contract SubmitTest {
         memberNFT.setOwner(2, address(this));
         ProposalBody memory noCallback =
             ProposalBody("second", "", address(0xE1E1), ExecutorMode.NoCallback, "");
-        require(submit.submitNewProposal(TOKEN, 2, noCallback, "") == 2, "next id");
+        require(submit.submitNewProposal(TOKEN, 2, noCallback, "", 2) == 2, "next id");
         (stored, mode) = submit.proposalExecutor(TOKEN, 2);
         require(stored == address(0xE1E1) && mode == ExecutorMode.NoCallback, "no callback executor");
 
@@ -828,7 +847,7 @@ contract SubmitTest {
         });
 
         vm.recordLogs();
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 1);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 submittedTopic = keccak256("ProposalSubmitted(address,uint256,uint256,uint256)");
@@ -853,13 +872,13 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 3, 100);
         memberNFT.setOwner(3, address(this));
         vm.recordLogs();
-        submit.submit(TOKEN, 3, proposalId, "");
+        submit.submit(TOKEN, 3, proposalId, "", 2);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 topic = keccak256("ProposalSubmitted(address,uint256,uint256,uint256)");
         bool found;
@@ -882,7 +901,7 @@ contract SubmitTest {
     function testSubmitRejectsNonExistentProposal() external {
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ProposalNotFound.selector, TOKEN, 999);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 1, 999, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 1, 999, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject non-existent proposal");
     }
@@ -895,14 +914,14 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         bytes memory expected =
             abi.encodeWithSelector(ISubmitErrors.ProposalAlreadySubmitted.selector, TOKEN, 1, proposalId);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 2, proposalId, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 2, proposalId, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject already submitted");
     }
@@ -916,7 +935,7 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         // Create proposal 2 with member 2 (creates but doesn't submit yet)
         body.title = "Second";
@@ -927,7 +946,7 @@ contract SubmitTest {
         // Instead, we need to move to next round, create the proposal there,
         // then come back to round 1 to test the duplicate submission
         vm.roll(200); // Move to round 2
-        uint256 proposalId2 = submit.submitNewProposal(TOKEN, 2, body, "");
+        uint256 proposalId2 = submit.submitNewProposal(TOKEN, 2, body, "", 2);
 
         // Roll back to round 1
         vm.roll(100);
@@ -936,7 +955,7 @@ contract SubmitTest {
         bytes memory expected =
             abi.encodeWithSelector(ISubmitErrors.MemberAlreadySubmitted.selector, TOKEN, 1, 1);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 1, proposalId2, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 1, proposalId2, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject second submission in same round");
     }
@@ -949,12 +968,12 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.NotMemberOwner.selector, 2);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 2, proposalId, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 2, proposalId, "", 2))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject non-owner");
     }
@@ -967,14 +986,14 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 1, 9);
         bytes memory expected =
             abi.encodeWithSelector(ISubmitErrors.InsufficientGovPower.selector, TOKEN, 1, 10, 9);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submit, (TOKEN, 1, proposalId, ""))
+            abi.encodeCall(submit.submit, (TOKEN, 1, proposalId, "", 2))
         );
         require(!ok && keccak256(data) == keccak256(expected), "should reject insufficient governance power");
     }
@@ -985,7 +1004,7 @@ contract SubmitTest {
 
         bytes memory expected = abi.encodeWithSelector(ISubmitErrors.ZeroTotalGovPower.selector, TOKEN);
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok && keccak256(data) == keccak256(expected), "zero community votes");
         require(!submit.canSubmit(TOKEN, 1), "still cannot submit");
@@ -1004,7 +1023,7 @@ contract SubmitTest {
 
         uint256 currentBlock = block.number;
         for (uint256 i = 0; i < 5; i++) {
-            submit.submitNewProposal(TOKEN, 1, body, "");
+            submit.submitNewProposal(TOKEN, 1, body, "", i + 1);
             currentBlock += 100;
             vm.roll(currentBlock);
         }
@@ -1041,14 +1060,14 @@ contract SubmitTest {
             creationData: ""
         });
 
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 1);
         vm.roll(200);
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 2);
 
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
         vm.roll(300);
-        submit.submitNewProposal(TOKEN, 2, body, "");
+        submit.submitNewProposal(TOKEN, 2, body, "", 3);
 
         (uint256[] memory ids, uint256 count) = submit.proposalIdsByAuthor(TOKEN, 1, 0, 10, false);
         require(count == 2 && ids.length == 2 && ids[0] == 1 && ids[1] == 2, "author 1 proposals");
@@ -1069,11 +1088,11 @@ contract SubmitTest {
             creationData: ""
         });
 
-        uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
-        uint256 p2 = submit.submitNewProposal(TOKEN, 2, body, "");
+        uint256 p2 = submit.submitNewProposal(TOKEN, 2, body, "", 1);
 
         (SubmitInfo[] memory infos, uint256 count) = submit.submitInfos(TOKEN, 1, 0, 10, false);
         require(count == 2 && infos.length == 2, "wrong count");
@@ -1104,22 +1123,22 @@ contract SubmitTest {
             creationData: ""
         });
 
-        uint256 proposalA1 = submit.submitNewProposal(TOKEN, 1, bodyA, "");
+        uint256 proposalA1 = submit.submitNewProposal(TOKEN, 1, bodyA, "", 1);
         vm.prank(ALICE);
-        uint256 proposalB = submit.submitNewProposal(TOKEN, 2, bodyB, "");
+        uint256 proposalB = submit.submitNewProposal(TOKEN, 2, bodyB, "", 1);
 
         bodyA.title = "Executor A without callback";
         bodyA.executorMode = ExecutorMode.NoCallback;
         vm.prank(BOB);
-        uint256 proposalA2 = submit.submitNewProposal(TOKEN, 3, bodyA, "");
+        uint256 proposalA2 = submit.submitNewProposal(TOKEN, 3, bodyA, "", 1);
 
         vm.roll(200);
         bodyA.title = "Executor A later";
-        uint256 proposalA3 = submit.submitNewProposal(TOKEN, 1, bodyA, "");
+        uint256 proposalA3 = submit.submitNewProposal(TOKEN, 1, bodyA, "", 2);
         vm.prank(ALICE);
-        submit.submit(TOKEN, 2, proposalA2, "");
+        submit.submit(TOKEN, 2, proposalA2, "", 2);
         vm.prank(BOB);
-        submit.submit(TOKEN, 3, proposalB, "");
+        submit.submit(TOKEN, 3, proposalB, "", 2);
 
         (uint256[] memory ids, uint256 totalCount) =
             submit.proposalIdsByExecutor(TOKEN, address(executorA), 0, 2, false);
@@ -1168,7 +1187,7 @@ contract SubmitTest {
         uint256 submitterId = 2;
         stake.setGovPower(TOKEN, submitterId, 100);
         vm.prank(ALICE);
-        uint256 proposalId = submit.submitNewProposal(TOKEN, submitterId, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, submitterId, body, "", 1);
 
         require(proposalId != submitterId, "test requires distinct IDs");
         require(submit.proposalIdBySubmitterId(TOKEN, 1, submitterId) == proposalId, "wrong proposalId by submitter");
@@ -1194,13 +1213,13 @@ contract SubmitTest {
 
         stake.setTotalGovPower(TOKEN, 1000);
         stake.setGovPower(TOKEN, 1, 100);
-        uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 p1 = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         stake.setTotalGovPower(TOKEN2, 1000);
         stake.setGovPower(TOKEN2, 1, 100);
         body.title = "Token2 Proposal";
-        uint256 p2 = submit.submitNewProposal(TOKEN2, 1, body, "");
+        uint256 p2 = submit.submitNewProposal(TOKEN2, 1, body, "", 2);
 
         require(p1 == 1 && p2 == 1, "both should be id 1");
         require(submit.isSubmitted(TOKEN, 1, p1), "token1 submitted");
@@ -1216,14 +1235,14 @@ contract SubmitTest {
 
     function testSubmitUsesSharedPhaseAfterCalibration() external {
         ProposalBody memory body = ProposalBody("first", "", address(0x1), ExecutorMode.NoCallback, "");
-        uint256 id = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 id = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         vm.roll(201);
         vm.warp(1505);
         require(submit.currentRound() == 2, "round before sync");
 
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
-        submit.submit(TOKEN, 2, id, "");
+        submit.submit(TOKEN, 2, id, "", 2);
         require(submit.currentRound() == 2 && phase.currentPhase() == 2, "current round unchanged");
         (uint256 start, uint256 length) = phase.phaseInfo(3);
         require(start == 300 && length == 200, "future phase calibrated");
@@ -1231,7 +1250,7 @@ contract SubmitTest {
         vm.roll(400);
         vm.warp(2500);
         require(phase.currentPhase() == 3 && submit.currentRound() == 3, "shared calibrated round");
-        submit.submit(TOKEN, 1, id, "");
+        submit.submit(TOKEN, 1, id, "", 3);
         require(submit.isSubmitted(TOKEN, 3, id), "submission in calibrated round");
         require(!submit.isSubmitted(TOKEN, 4, id), "no future submission");
     }
@@ -1252,7 +1271,7 @@ contract SubmitTest {
         vm.roll(201);
         vm.warp(1505);
         uint256 phaseBefore = phase.currentPhase();
-        submit.submitNewProposal(TOKEN, 1, body, "");
+        submit.submitNewProposal(TOKEN, 1, body, "", 2);
         uint256 phaseAfter = phase.currentPhase();
         require(phaseAfter >= phaseBefore, "phase should sync");
     }
@@ -1270,7 +1289,7 @@ contract SubmitTest {
 
         uint256 currentBlock = block.number;
         for (uint256 i = 1; i <= 10; i++) {
-            uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+            uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", i);
             require(proposalId == i, "wrong proposal id");
             currentBlock += 100;
             vm.roll(currentBlock);
@@ -1285,13 +1304,13 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         uint256 currentBlock = block.number;
         for (uint256 round = 2; round <= 5; round++) {
             currentBlock += 100;
             vm.roll(currentBlock);
-            submit.submit(TOKEN, 1, proposalId, "");
+            submit.submit(TOKEN, 1, proposalId, "", round);
             require(submit.isSubmitted(TOKEN, round, proposalId), "not submitted in round");
             require(submit.proposalIdBySubmitterId(TOKEN, round, 1) == proposalId, "wrong lookup");
         }
@@ -1305,12 +1324,12 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         vm.roll(200);
         stake.setGovPower(TOKEN, 2, 100);
         memberNFT.setOwner(2, address(this));
-        submit.submit(TOKEN, 2, proposalId, "");
+        submit.submit(TOKEN, 2, proposalId, "", 2);
 
         require(submit.proposalIdBySubmitterId(TOKEN, 1, 1) == proposalId, "member 1 submission");
         require(submit.proposalIdBySubmitterId(TOKEN, 2, 2) == proposalId, "member 2 submission");
@@ -1326,7 +1345,7 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: largeData
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         require(proposalId == 1, "should create proposal with large data");
 
         ProposalInfo[] memory infos = submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(proposalId));
@@ -1344,7 +1363,7 @@ contract SubmitTest {
             executorMode: ExecutorMode.NoCallback,
             creationData: ""
         });
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         ProposalInfo[] memory infos = submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(proposalId));
         require(
@@ -1367,7 +1386,7 @@ contract SubmitTest {
         });
 
         uint256 currentBlock = block.number;
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         ProposalInfo[] memory infos = submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(proposalId));
         require(infos[0].head.createAtBlock == currentBlock, "wrong block number");
@@ -1382,7 +1401,7 @@ contract SubmitTest {
             creationData: ""
         });
 
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         ProposalInfo[] memory infos = submit.proposalInfosByProposalIds(TOKEN, _asSingletonArray(proposalId));
         require(infos[0].head.author == 1, "wrong author");
@@ -1392,7 +1411,7 @@ contract SubmitTest {
 
     function testSubmissionLimitPerTokenAndRound() external {
         ProposalBody memory body = ProposalBody("Proposal", "", address(0x1), ExecutorMode.NoCallback, "");
-        uint256 oldProposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 oldProposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
         vm.roll(200);
 
         // These submissions represent separate transactions in the same round.
@@ -1400,7 +1419,7 @@ contract SubmitTest {
         for (uint256 memberId = 1; memberId <= 200; memberId++) {
             memberNFT.setOwner(memberId, address(this));
             stake.setGovPower(TOKEN, memberId, 100);
-            submit.submitNewProposal(TOKEN, memberId, body, "");
+            submit.submitNewProposal(TOKEN, memberId, body, "", 2);
         }
         vm.resumeGasMetering();
 
@@ -1408,9 +1427,9 @@ contract SubmitTest {
         stake.setGovPower(TOKEN, 201, 100);
         require(submit.canSubmit(TOKEN, 201), "vote threshold still met");
         vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 200));
-        submit.submitNewProposal(TOKEN, 201, body, "");
+        submit.submitNewProposal(TOKEN, 201, body, "", 2);
         vm.expectRevert(abi.encodeWithSelector(ISubmitErrors.SubmitRoundFull.selector, TOKEN, 2, 200));
-        submit.submit(TOKEN, 201, oldProposalId, "");
+        submit.submit(TOKEN, 201, oldProposalId, "", 2);
 
         (, uint256 count) = submit.submitInfos(TOKEN, 2, 0, 0, false);
         require(count == 200, "round limit");
@@ -1423,12 +1442,12 @@ contract SubmitTest {
 
         stake.setTotalGovPower(TOKEN2, 1000);
         stake.setGovPower(TOKEN2, 201, 100);
-        require(submit.submitNewProposal(TOKEN2, 201, body, "") == 1, "other token independent");
+        require(submit.submitNewProposal(TOKEN2, 201, body, "", 2) == 1, "other token independent");
 
         vm.roll(300);
-        submit.submit(TOKEN, 201, oldProposalId, "");
+        submit.submit(TOKEN, 201, oldProposalId, "", 3);
         require(submit.isSubmitted(TOKEN, 3, oldProposalId), "old proposal accepted next round");
-        require(submit.submitNewProposal(TOKEN, 1, body, "") == 202, "new proposal accepted beyond history of 200");
+        require(submit.submitNewProposal(TOKEN, 1, body, "", 3) == 202, "new proposal accepted beyond history of 200");
     }
 
     function testThresholdBoundaries() external {
@@ -1480,7 +1499,7 @@ contract SubmitTest {
         uint256[] memory ids = new uint256[](5);
         uint256 currentBlock = block.number;
         for (uint256 i = 0; i < 5; i++) {
-            ids[i] = submit.submitNewProposal(TOKEN, 1, body, "");
+            ids[i] = submit.submitNewProposal(TOKEN, 1, body, "", i + 1);
             currentBlock += 100;
             vm.roll(currentBlock);
         }
@@ -1508,9 +1527,9 @@ contract SubmitTest {
         // A prior proposal keeps `proposalId` and `authorId` from collapsing onto the same value.
         stake.setGovPower(TOKEN, 2, 100);
         vm.prank(ALICE);
-        submit.submitNewProposal(TOKEN, 2, body, "");
+        submit.submitNewProposal(TOKEN, 2, body, "", 1);
         vm.recordLogs();
-        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "");
+        uint256 proposalId = submit.submitNewProposal(TOKEN, 1, body, "", 1);
 
         bytes32 topic = keccak256("ProposalCreated(address,uint256,uint256,address,uint8,bytes,string,string)");
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -1552,7 +1571,7 @@ contract SubmitTest {
         );
 
         body.title = _repeat("T", 256);
-        require(submit.submitNewProposal(TOKEN, 1, body, "") == 1, "256-byte title accepted");
+        require(submit.submitNewProposal(TOKEN, 1, body, "", 1) == 1, "256-byte title accepted");
         body.title = "ok";
         body.details = _repeat("D", 1025);
         _expectSubmitRevert(
@@ -1603,14 +1622,14 @@ contract SubmitTest {
         });
 
         (bool ok, bytes memory result) =
-            address(submit).call(abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "")));
+            address(submit).call(abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1)));
         require(ok, "exact bounds accepted");
         require(result.length == 32, "proposal id returned");
     }
 
     function _expectSubmitRevert(ProposalBody memory body, bytes memory expected, string memory note) private {
         (bool ok, bytes memory data) = address(submit).call(
-            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, ""))
+            abi.encodeCall(submit.submitNewProposal, (TOKEN, 1, body, "", 1))
         );
         require(!ok, note);
         require(keccak256(data) == keccak256(expected), note);

@@ -12,7 +12,7 @@ Executor 定义提案业务。它是该提案激励的唯一铸造授权地址�
 
 ## 创建与推举
 
-`submitNewProposal` 在同一交易内创建 Proposal 并立即推举到当前治理轮；`submit` 只将已存在 Proposal 推举到当前轮。两种入口均要求调用者为指定成员身份的当前 NFT 所有人，并按调用时治理权检查推举资格：
+`submitNewProposal` 在同一交易内创建 Proposal 并立即推举到当前治理轮；`submit` 只将已存在 Proposal 推举到当前轮。两种入口的末尾均须提供 `expectedRound`，并要求调用者为指定成员身份的当前 NFT 所有人。预期轮次须严格等于执行时当前治理轮，不相等时报 `RoundNotCurrent`，其中错误的 `round` 参数为传入的预期轮次。客户端须在构造交易时确定轮次，延迟交易跨轮后需重新构造。治理权按执行时当前轮读取，推举资格满足以下关系。
 
 ```text
 requiredGovPower = ceil(totalGovPower * SUBMIT_MIN_RATIO / 1e18)

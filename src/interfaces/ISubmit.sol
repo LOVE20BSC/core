@@ -43,6 +43,10 @@ interface ISubmitErrors {
     error ZeroExecutorAddress();
     error CallbackExecutorNotContract(address executor);
     error NotMemberOwner(uint256 memberId);
+    error RoundNotCurrent(
+        uint256 round,
+        uint256 current
+    );
     error ZeroTotalGovPower(address tokenAddress);
     error ProposalNotFound(
         address tokenAddress,
@@ -111,14 +115,16 @@ interface ISubmit is ISubmitErrors, ISubmitEvents {
         address tokenAddress,
         uint256 memberId,
         ProposalBody calldata proposalBody,
-        bytes calldata submitData
+        bytes calldata submitData,
+        uint256 expectedRound
     ) external returns (uint256 proposalId);
 
     function submit(
         address tokenAddress,
         uint256 memberId,
         uint256 proposalId,
-        bytes calldata submitData
+        bytes calldata submitData,
+        uint256 expectedRound
     ) external;
 
     function isSubmitted(

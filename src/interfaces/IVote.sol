@@ -3,6 +3,10 @@ pragma solidity =0.8.37;
 
 interface IVoteErrors {
     error NotMemberOwner(uint256 memberId);
+    error RoundNotCurrent(
+        uint256 round,
+        uint256 current
+    );
     error ZeroGovPower(
         address tokenAddress,
         uint256 memberId
@@ -61,7 +65,8 @@ interface IVote is IVoteErrors, IVoteEvents {
         uint256 memberId,
         uint256[] calldata proposalIds,
         uint256[] calldata voteAmounts,
-        bytes[] calldata voteData
+        bytes[] calldata voteData,
+        uint256 expectedRound
     ) external;
 
     function currentRound() external view returns (uint256);
@@ -111,6 +116,14 @@ interface IVote is IVoteErrors, IVoteEvents {
         uint256 limit,
         bool reverse
     ) external view returns (uint256[] memory voterIds, uint256 totalCount);
+
+    function votedRoundsByMemberId(
+        address tokenAddress,
+        uint256 memberId,
+        uint256 offset,
+        uint256 limit,
+        bool reverse
+    ) external view returns (uint256[] memory rounds, uint256 totalCount);
 
     function votedProposalIdsByMemberId(
         address tokenAddress,
