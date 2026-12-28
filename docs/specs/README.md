@@ -1,36 +1,22 @@
 # Core 规格
 
-本目录按协议规则描述 Core 的外部行为，目标是让独立开发者可据此实现与协议一致的合约。规则不逐行翻译当前实现；ABI 以接口声明为准，网络参数以部署配置为准，测试用于验证规则而不代替规则。
+[协议模型](00-protocol-model.md)介绍各模块的关系。[共同规则](01-common-rules.md)规定身份权限、回调、编号与计算精度。
 
 ## 按协议流程
 
-| 阶段 | 规格 |
+| 操作 | 合约与规格 |
 | --- | --- |
-| 协议对象与共同约定 | [00 · 协议模型](00-protocol-model.md)、[01 · 共同规则](01-common-rules.md) |
 | 创建成员身份 | [MemberNFT](02-member-nft.md) |
-| 阶段与治理时间 | [Phase](03-phase.md) |
-| 质押、治理权与退出 | [Stake](04-stake.md) |
+| 确定阶段和治理轮 | [Phase](03-phase.md) |
+| 质押、计算治理权与退出 | [Stake](04-stake.md)（含 `StakeRoundHistory`、`StakeLiquidity`） |
 | 创建和推举提案 | [Submit](05-submit.md) |
-| 投票与快照 | [Vote](06-vote.md) |
-| 激励预留与结算 | [Mint](07-mint.md) |
-| 子币发射与次数 | [Launch / LOVE20Token](08-launch.md) |
-| 空投铸造（Merkle 快照） | [AirdropDistributor](09-airdrop-distributor.md) |
-
-## 从合约查规则
-
-| 自有生产合约 | 规格 |
-| --- | --- |
-| `MemberNFT` | [MemberNFT](02-member-nft.md) |
-| `Phase` | [Phase](03-phase.md) |
-| `Stake`、`StakeRoundHistory`、`StakeLiquidity` | [Stake](04-stake.md) |
-| `Submit` | [Submit](05-submit.md) |
-| `Vote` | [Vote](06-vote.md) |
-| `Mint` | [Mint](07-mint.md) |
-| `Launch`、`LOVE20Token` | [Launch / LOVE20Token](08-launch.md) |
-| `AirdropDistributor` | [AirdropDistributor](09-airdrop-distributor.md) |
+| 投票与记录快照 | [Vote](06-vote.md) |
+| 预留与结算激励 | [Mint](07-mint.md) |
+| 换算发射次数、发射子币 | [Launch / LOVE20Token](08-launch.md) |
+| 按 Merkle 快照铸造空投 | [AirdropDistributor](09-airdrop-distributor.md) |
 
 ## 核对实现
 
-- [合约接口](../../src/interfaces/)列出函数、事件和错误的声明。[测试目录](../../test/)包含各模块的测试用例，运行方法见[仓库首页](../../README.md)。
-- 外部依赖的兼容要求见[兼容性规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。部署参数和校验步骤见[部署手册](../../script/deploy/README.md)。
-- 首币的历史份额来源见[首币公平发射说明](https://love20bsc.github.io/docs/core/fair-launch.html)。
+- 函数、事件和错误以[合约接口](../../src/interfaces/)为准。[测试用例](../../test/)的运行方式见[仓库首页](../../README.md)。
+- 网络参数与校验步骤见[部署手册](../../script/deploy/README.md)，外部依赖见[兼容性规格](https://github.com/LOVE20BSC/compatibility/blob/main/SPEC.md)。
+- 首币历史份额来源见[首币公平发射说明](https://love20bsc.github.io/docs/core/fair-launch.html)。

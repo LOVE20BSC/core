@@ -29,4 +29,6 @@ deviation = floor(abs(observed - L) * 1e18 / L)
 
 ## Core 治理轮
 
-Core Submit、Vote 和 Mint 均以当前 Phase 作为治理轮。推举与投票写入当前轮；Mint 只能在当前 Phase 大于目标轮时结算。各模块的资格、投票边界及结算条件见 [Submit](05-submit.md)、[Vote](06-vote.md) 和 [Mint](07-mint.md)。
+[Submit](05-submit.md) 和 [Vote](06-vote.md) 写入当前轮。[Mint](07-mint.md) 仅在当前阶段大于目标轮时结算。
+
+客户端构造 `submitNewProposal`、`submit` 或 `vote` 交易时，将预期治理轮 `expectedRound` 作为最后一个参数。轮次校验时若与当前轮不符，合约以 `RoundNotCurrent(expectedRound, current)` 回滚。跨轮后须按新轮次重新构造交易。
